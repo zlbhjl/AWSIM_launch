@@ -1,0 +1,26 @@
+{
+  "commit": "34bc7894cd101247c36e2f2dd9ae98358123b9e0",
+  "worktree_status": "M targets/awsim/case_kinds/__init__.py\n M targets/awsim/scenario_builders/_uturn_common.py\n?? targets/awsim/case_kinds/autoware0412_july/\n?? targets/awsim/scenario_builders/autoware0412_july/\n?? tests/unit/targets/test_awsim_uturn_july0412.py",
+  "started_at": "2026-11-17T19:38:25",
+  "argv": [
+    "/home/passd/AWSIM_launch/tools/validation/ch6_pending/run.py",
+    "--items",
+    "IS-4-WIDTH",
+    "--workers",
+    "30",
+    "--output-dir",
+    "artifacts/ch6_is4w_zero_variance_fix_20261117"
+  ],
+  "pilot": null,
+  "workers": 30,
+  "items": {
+    "IS-4-WIDTH": {
+      "conditions": [
+        "is4w_p0.01_q0.1_w0.01"
+      ],
+      "reps": 2000,
+      "seed_base": 33000000
+    }
+  },
+  "finished_at": "2026-11-17T19:38:37"
+}

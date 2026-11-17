@@ -17,7 +17,7 @@ class WorkerRestartPolicy:
     stale_timeout_sec: float = 600.0
     check_interval_loops: int = 5
     restart_cooldown_sec: float = 600.0
-    max_restart_count: int = 2
+    max_restart_count: int | None = 2  # None: no limit
     log_tail_lines: int = 100
     gpu_max_restarts_per_24h: int = 5
     gpu_max_consecutive_failures: int = 3
@@ -25,6 +25,16 @@ class WorkerRestartPolicy:
     gpu_probe_timeout_sec: float = 5.0
     gpu_restart_window_sec: float = 86400.0
     gpu_post_restart_wait_sec: float = 30.0
+
+
+def parse_restart_max_count(text: str) -> int | None:
+    """``--worker-restart-max-count``: a non-negative count, or ``unlimited`` (None)."""
+    if text.strip().lower() == "unlimited":
+        return None
+    value = int(text)
+    if value < 0:
+        raise ValueError("must be non-negative or 'unlimited'")
+    return value
 
 
 class StaleWorkerRestarter:
@@ -501,6 +511,8 @@ class StaleWorkerRestarter:
         return str(log_reader(node, tail_lines=self.policy.log_tail_lines) or "")
 
     def _restart_count_available(self, worker_id: str) -> bool:
+        if self.policy.max_restart_count is None:
+            return True
         return self.restart_counts.get(worker_id, 0) < max(
             int(self.policy.max_restart_count),
             0,

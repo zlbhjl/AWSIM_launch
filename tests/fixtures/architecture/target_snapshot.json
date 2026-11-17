@@ -5,14 +5,18 @@
       "bbsl",
       "bernoulli",
       "dynamics",
-      "prism"
+      "known_region",
+      "prism",
+      "two_state"
     ],
     "worker_main": [
       "awsim",
       "bbsl",
       "bernoulli",
       "dynamics",
-      "prism"
+      "known_region",
+      "prism",
+      "two_state"
     ]
   },
   "components": {
@@ -20,6 +24,7 @@
       "backend": "targets.awsim.backend.AWSIMBackend",
       "backend_config": {
         "extra_refresh_warmup_sec": 15.0,
+        "gpu_record_interval_ms": 500,
         "include_awchecker": false,
         "infra_ext_mode": "cvm",
         "infra_home_dir": "/home/passd",
@@ -38,6 +43,8 @@
           "/api/localization/initialize",
           "/dynamic_control/map/network"
         ],
+        "record_gpu": false,
+        "record_system": false,
         "refresh_probe_stability_checks": 3,
         "refresh_probe_timeout_sec": 45.0,
         "reuse_infra_between_runs": true,
@@ -1550,6 +1557,7 @@
       "strategy": "targets.awsim.strategies.replay.ReplayCsvStrategy",
       "strategy_config": {
         "case_kind": "uturn",
+        "completed_runs": [],
         "completed_source_loop_nums": [],
         "expected_count": null,
         "input_types": {
@@ -1566,6 +1574,7 @@
           "uturn_next_lane": "511"
         },
         "reason_pattern": "BINOMIAL_CI:",
+        "repeats": 1,
         "scenario_type": "uturn",
         "source_csv": "<tmp>/replay_source.csv",
         "target": "awsim"

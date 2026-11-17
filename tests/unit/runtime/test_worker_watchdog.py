@@ -1,5 +1,7 @@
+import pytest
+
 from runtime.cluster.cluster_manager import ClusterLaunchConfig, ContainerState
-from runtime.cluster.worker_watchdog import StaleWorkerRestarter, WorkerRestartPolicy
+from runtime.cluster.worker_watchdog import StaleWorkerRestarter, WorkerRestartPolicy, parse_restart_max_count
 
 
 class FakeClusterManager:
@@ -366,6 +368,42 @@ def test_stale_worker_restarter_respects_missing_restart_limit() -> None:
     assert second_events[0]["action"] == "skip"
     assert second_events[0]["reason"] == "restart_limit_reached"
     assert len(manager.restart_calls) == 1
+
+
+def test_stale_worker_restarter_without_restart_limit_keeps_restarting() -> None:
+    manager = FakeClusterManager(
+        ContainerState(exists=True, running=False, status="exited", exit_code=1)
+    )
+    restarter = StaleWorkerRestarter(
+        cluster_manager=manager,
+        cluster_config=_cluster_config(),
+        head_address="192.0.2.108:6379",
+        policy=WorkerRestartPolicy(
+            restart_missing_workers=True,
+            check_interval_loops=1,
+            restart_cooldown_sec=0.0,
+            max_restart_count=None,
+        ),
+        time_func=lambda: 1000.0,
+    )
+    snapshot = {
+        "queue_size": 1,
+        "in_flight_count": 0,
+        "worker_statuses": {},
+        "worker_status_updated_at": {},
+    }
+
+    events = [restarter.check(snapshot) for _ in range(5)]
+
+    assert all(batch[0]["action"] == "restart" for batch in events)
+    assert len(manager.restart_calls) == 5
+
+
+def test_parse_restart_max_count() -> None:
+    assert parse_restart_max_count("unlimited") is None
+    assert parse_restart_max_count("3") == 3
+    with pytest.raises(ValueError):
+        parse_restart_max_count("-1")
 
 
 def test_gpu_watchdog_recreates_container_and_releases_quarantine() -> None:

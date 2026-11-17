@@ -1,0 +1,136 @@
+{
+  "reps": 2000,
+  "seed_base": 20261018,
+  "scenarios": [
+    {
+      "scenario": "rule_binomial_fixed_strict_n100_p0.05",
+      "engine": "iid",
+      "mode": "binomial_ci",
+      "description": "--stopping-rule binomial_ci_fixed_strict: Clopper-Pearson, one evaluation at n=100, p=0.05",
+      "reps": 2000,
+      "correct_rate": 0.987,
+      "correct_rate_ci95": [
+        0.9810096506617758,
+        0.9914908696084256
+      ],
+      "nominal": 0.95,
+      "below_nominal": false,
+      "mean_sample_count": 100.0,
+      "truth": 0.05
+    },
+    {
+      "scenario": "rule_binomial_seq_anytime_w0.05_p0.05",
+      "engine": "iid",
+      "mode": "binomial_ci",
+      "description": "--stopping-rule binomial_ci_sequential_anytime: stop at width 0.05, p=0.05",
+      "reps": 2000,
+      "correct_rate": 1.0,
+      "correct_rate_ci95": [
+        0.998157260206594,
+        1.0
+      ],
+      "nominal": 0.95,
+      "below_nominal": false,
+      "mean_sample_count": 2657.3345,
+      "truth": 0.05
+    },
+    {
+      "scenario": "rule_binomial_seq_anytime_w0.1_p0.2",
+      "engine": "iid",
+      "mode": "binomial_ci",
+      "description": "--stopping-rule binomial_ci_sequential_anytime: stop at width 0.1, p=0.2",
+      "reps": 2000,
+      "correct_rate": 1.0,
+      "correct_rate_ci95": [
+        0.998157260206594,
+        1.0
+      ],
+      "nominal": 0.95,
+      "below_nominal": false,
+      "mean_sample_count": 2157.7935,
+      "truth": 0.2
+    },
+    {
+      "scenario": "rule_dkw_fixed_strict_n1000",
+      "engine": "iid",
+      "mode": "dkw_fixed",
+      "description": "--stopping-rule dkw_fixed_strict: one evaluation at n=1000; 5% quantile of Exponential(1)",
+      "reps": 2000,
+      "correct_rate": 1.0,
+      "correct_rate_ci95": [
+        0.998157260206594,
+        1.0
+      ],
+      "nominal": 0.95,
+      "below_nominal": false,
+      "mean_sample_count": 1000.0,
+      "truth": 0.051293294387550536
+    },
+    {
+      "scenario": "rule_dkw_seq_anytime_eps0.15",
+      "engine": "iid",
+      "mode": "dkw",
+      "description": "--stopping-rule dkw_sequential_anytime: stop at width 0.15; 5% quantile of Exponential(1)",
+      "reps": 2000,
+      "correct_rate": 1.0,
+      "correct_rate_ci95": [
+        0.998157260206594,
+        1.0
+      ],
+      "nominal": 0.95,
+      "below_nominal": false,
+      "mean_sample_count": 1132.2555,
+      "truth": 0.051293294387550536
+    },
+    {
+      "scenario": "rule_sprt_wald_true_p0",
+      "engine": "iid",
+      "mode": "sprt",
+      "description": "--stopping-rule sprt_wald: H0 p=0.1 vs H1 p=0.05, alpha=beta=0.05, true p=0.1",
+      "reps": 2000,
+      "correct_rate": 0.9495,
+      "correct_rate_ci95": [
+        0.9389741333719944,
+        0.9586815775186653
+      ],
+      "nominal": 0.95,
+      "below_nominal": false,
+      "mean_sample_count": 145.124,
+      "truth": 0.1,
+      "undecided_rate": 0.0
+    },
+    {
+      "scenario": "rule_sprt_wald_true_p1",
+      "engine": "iid",
+      "mode": "sprt",
+      "description": "--stopping-rule sprt_wald: H0 p=0.1 vs H1 p=0.05, alpha=beta=0.05, true p=0.05",
+      "reps": 2000,
+      "correct_rate": 0.9665,
+      "correct_rate_ci95": [
+        0.9576495537669191,
+        0.9739455789324679
+      ],
+      "nominal": 0.95,
+      "below_nominal": false,
+      "mean_sample_count": 163.1,
+      "truth": 0.05,
+      "undecided_rate": 0.0
+    },
+    {
+      "scenario": "rule_ebstop_anytime_beta25_eps0.1",
+      "engine": "iid",
+      "mode": "ebstop",
+      "description": "--stopping-rule ebstop_anytime: relative error 0.1 for the mean of Beta(2,5)",
+      "reps": 2000,
+      "correct_rate": 1.0,
+      "correct_rate_ci95": [
+        0.998157260206594,
+        1.0
+      ],
+      "nominal": 0.95,
+      "below_nominal": false,
+      "mean_sample_count": 3416.5325,
+      "truth": 0.2857142857142857
+    }
+  ]
+}

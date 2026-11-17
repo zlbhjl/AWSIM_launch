@@ -40,6 +40,7 @@ def build_gp_exploration_strategy(orchestrator, config, *, spec=None, strategist
         run_mode=config.run_mode,
         dataset_repository=dataset_repository,
         max_samples=config.max_samples,
+        random_seed=config.sampling_seed,
         cache_size=resolve_strategy_cache_size(
             worker_count=orchestrator._resolve_worker_count(config),
             run_mode=config.run_mode,

@@ -82,5 +82,19 @@ def test_the_cli_runs_an_awsim_plan_on_cluster_workers(tmp_path: Path, monkeypat
     config = started["config"]
     assert config.target == "awsim" and config.case_kind == "uturn" and config.fresh_infra_per_sample is True
     assert started["payload_plan_path"] == PLAN  # relative: the workers share the repository
+    case_timeout = importance_main._default_case_timeout("awsim", {"case_kind": "uturn"})
+    assert config.worker_queue_empty_wait_timeout_sec == 2.0 * case_timeout  # outlasts a stuck case
     started["thread"].join(timeout=5)
     assert not started["thread"].is_alive()  # the stop signal ends the workers
+
+
+def test_cluster_defaults_keep_spare_cases_and_outlast_a_stuck_case() -> None:
+    import pytest
+
+    assert importance_main.cluster_max_in_flight(None, 4) == 8
+    assert importance_main.cluster_max_in_flight(None, 0) == 1
+    assert importance_main.cluster_max_in_flight(3, 4) == 3
+    assert importance_main.worker_empty_wait_sec(None, 410.0) == 820.0
+    assert importance_main.worker_empty_wait_sec(60.0, 410.0) == 60.0
+    with pytest.raises(ValueError):
+        importance_main.worker_empty_wait_sec(-1.0, 410.0)

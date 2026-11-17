@@ -1,0 +1,7 @@
+dkw_iid_seq_eps0.15                      1.0000 [0.9982, 1.0000] n~508
+dkw_iid_fixed_n500                       1.0000 [0.9982, 1.0000] n~500
+dkw_runner_fixed_n500                    1.0000 [0.9982, 1.0000] n~500
+dkw_runner_seq_eps0.15                   1.0000 [0.9982, 1.0000] n~511
+dkw_runner_seq_kde_explore300            0.1170 [0.1032, 0.1319] n~50  BELOW NOMINAL
+dkw_runner_fixed_mixed_explore300        0.0500 [0.0409, 0.0605] n~500  BELOW NOMINAL
+dkw_runner_seq_pure_explore300           1.0000 [0.9982, 1.0000] n~511

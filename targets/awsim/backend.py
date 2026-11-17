@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import sys
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -71,6 +72,10 @@ class AWSIMBackendConfig:
     probe_stability_interval_sec: float = 1.0
     max_refresh_probe_retries: int = 0
     readiness_required_services: tuple[str, ...] = DEFAULT_REQUIRED_SERVICES
+    # Record the GPU state during every case to <trace>_gpu.csv (paper plan E3, P7).
+    record_gpu: bool = False
+    record_system: bool = False
+    gpu_record_interval_ms: int = 500
 
 class AWSIMBackend:
     def __init__(
@@ -168,6 +173,8 @@ class AWSIMBackend:
                     log_filename=self.config.scenario_log_filename,
                     env=prepared_launch.env,
                 )
+                self._start_gpu_recorder(local_trace_path, work_dir=prepared_launch.cwd)
+                self._start_system_recorder(local_trace_path, work_dir=prepared_launch.cwd)
             else:
                 command_result = self._run_command(prepared_launch)
                 if command_result.returncode != 0:
@@ -206,6 +213,9 @@ class AWSIMBackend:
                 )
         finally:
             if self.config.manage_infra:
+                stop_recorders = getattr(self.process_manager, "stop_case_recorders", None)
+                if callable(stop_recorders):
+                    stop_recorders()
                 if self.config.reuse_infra_between_runs and status is RunStatus.SUCCESS:
                     self.process_manager.stop_case_client()
                 elif self.config.reuse_infra_between_runs:
@@ -555,19 +565,53 @@ class AWSIMBackend:
         return params
 
     def _collect_optional_artifacts(self, trace_json_path: Path) -> dict[str, str]:
-        artifacts: dict[str, str] = {}
-        trace_name = trace_json_path.name
-        if trace_name.endswith(".json"):
-            prefix = trace_name[:-5]
-            footage_prefix = trace_json_path.parent / f"{prefix}_footage"
-            for extension, artifact_key in (
-                (".mp4", "video"),
-                (".meta.json", "video_meta_json"),
-            ):
-                artifact_path = Path(str(footage_prefix) + extension)
-                if artifact_path.exists():
-                    artifacts[artifact_key] = str(artifact_path)
-        return artifacts
+        return {
+            artifact_key: str(artifact_path)
+            for artifact_key, artifact_path in self._optional_artifact_paths(trace_json_path).items()
+            if artifact_path.exists()
+        }
+
+    def _start_gpu_recorder(self, local_trace_path: Path, *, work_dir: Path) -> None:
+        """nvidia-smi samples the GPU into <trace>_gpu.csv while the case runs; it is renamed with the trace."""
+        if not self.config.record_gpu:
+            return
+        gpu_csv = self._optional_artifact_paths(local_trace_path).get("gpu_csv")
+        if gpu_csv is None:
+            return
+        command = [
+            "nvidia-smi",
+            "--query-gpu=timestamp,utilization.gpu,utilization.memory,temperature.gpu,clocks.sm,clocks.mem,"
+            "power.draw,memory.used,clocks_throttle_reasons.active",
+            "--format=csv,nounits",
+            f"--loop-ms={int(self.config.gpu_record_interval_ms)}",
+            "-f", str(gpu_csv),
+        ]
+        start = getattr(self.process_manager, "start_case_recorder", None)
+        if not callable(start):
+            return
+        try:
+            start(command, name="GPU Recorder", work_dir=work_dir)
+        except Exception as error:  # the recording is evidence only; the case runs without it
+            print(f"[AWSIMBackend] GPU recorder did not start: {error}")
+
+    def _start_system_recorder(self, local_trace_path: Path, *, work_dir: Path) -> None:
+        """runtime/container/system_recorder.py samples the SSD and the CPU into <trace>_sys.csv while the
+        case runs (--record-system); it is renamed with the trace."""
+        if not self.config.record_system:
+            return
+        sys_csv = self._optional_artifact_paths(local_trace_path).get("sys_csv")
+        start = getattr(self.process_manager, "start_case_recorder", None)
+        if sys_csv is None or not callable(start):
+            return
+        system_command = [
+            sys.executable, str(Path(__file__).resolve().parents[2] / "runtime" / "container" / "system_recorder.py"),
+            "--output", str(sys_csv), "--watch", str(sys_csv.parent),
+            "--interval-ms", str(int(self.config.gpu_record_interval_ms)),
+        ]
+        try:
+            start(system_command, name="System Recorder", work_dir=work_dir)
+        except Exception as error:
+            print(f"[AWSIMBackend] system recorder did not start: {error}")
 
     def _cleanup_stale_artifacts(
         self,
@@ -612,6 +656,8 @@ class AWSIMBackend:
         return {
             "video": Path(str(footage_prefix) + ".mp4"),
             "video_meta_json": Path(str(footage_prefix) + ".meta.json"),
+            "gpu_csv": trace_json_path.parent / f"{prefix}_gpu.csv",
+            "sys_csv": trace_json_path.parent / f"{prefix}_sys.csv",
         }
 
     def _resolve_loop_num(

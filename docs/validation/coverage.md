@@ -23,6 +23,13 @@ Coverage validation of the statistical evaluation on a target with known truth. 
 - くり返し: 各条件 2,000 回。表の [ ] は被覆率そのものの 95% Clopper-Pearson 区間です。
 - 実施: 2026-10-18 (コミット `d9028e8` 以降のコード)。DKW の行は、legacy の区間の端を直した後に 2026-10-19 に測り直しました
   (下の「分かったこと」4)。修正前の値も ( ) で残しています。
+- 原本: 2026-10-18 の個票は `artifacts/coverage_20261018_iid_v2/`（legacy の統計モード）と `artifacts/coverage_20261018_rules/`
+  （`--stopping-rule`）にあります。2026-10-19 に測り直した DKW の行の個票は残っていなかったため、2026-11-17 に同じ条件・同じ種で
+  測り直し（コミット `b7d3282`、`artifacts/coverage_20261117_dkw_remeasure/`）、表の被覆率と平均の標本数がすべて一致することを
+  確かめました。
+- 公開している個票：この文書が引用する `artifacts/` の実行のうち、修正後のコードで取ったものの写しを
+  [results/validation/](../../results/validation/) に置いています（説明は同じフォルダの README）。修正前のコードで取った実行
+  （表の ( ) の値。2026-10-18 の DKW の行と、幅 0 の区間の修正前の IS-4-WIDTH の個票）は公開していません。
 
 ## 結果
 
@@ -65,6 +72,26 @@ Coverage validation of the statistical evaluation on a target with known truth. 
 | `dkw_sequential_stagewise` (幅 0.15、IID の経路の `dkw` と同じ) | 100% [99.8, 100] | 508 |
 | `sprt_wald`、真の p=0.1 / 0.05 | 94.95% / 96.65% | 145 / 163 |
 | `ebstop_anytime` | 100% [99.8, 100] | 3,417 |
+
+### DKW の複数指標の同時評価（`--dkw-simultaneous`、2026-11-17）
+
+`DKWModeRunner` の `--dkw-simultaneous` は、k 個の指標を同時に評価し、各指標の区間を信頼水準 1 − δ/k（逐次ではステージ s で
+1 − δ/(2^s k)）で作ります（ボンフェローニ補正）。bernoulli 対象の指数分布 Exp(1)・Beta(2,5)（互いに独立）と、t²（t と完全に従属）の
+5% 点を真の値とし、すべての区間が同時に真の値を含んだ回を「正しい」とします。DKW の区間は保守的なので、被覆率だけでは補正の
+有無を見分けられません。そこで各回で、使った標本から区間を別に計算し直し（被検査のコードを使わない）、δ/k で分けた区間と
+一致するか（照合）と、補正しない区間と値が違うか（照合が補正の有無を見分けられるか）も記録しました（コミット `b7d3282`、
+`artifacts/coverage_20261117_dkw_simultaneous/`）。
+
+| 条件 | 全指標を同時に含んだ割合 | 区間の端の照合 | 補正しない区間との違い | 平均の標本数 |
+|---|---|---|---|---|
+| `dkw_fixed`、n = 2,000、独立な 2 指標 | 100% [99.8, 100] | 2,000/2,000 一致 | 全回で違う | 2,000 |
+| `dkw_fixed`、n = 2,000、従属する 2 指標 | 100% [99.8, 100] | 2,000/2,000 | 全回で違う | 2,000 |
+| `dkw_fixed`、n = 2,000、3 指標 | 100% [99.8, 100] | 2,000/2,000 | 全回で違う | 2,000 |
+| `dkw`（逐次、幅 0.15）、独立な 2 指標 | 100% [99.8, 100] | 2,000/2,000 | 全回で違う | 578 |
+| `dkw`（逐次、幅 0.15）、従属する 2 指標 | 100% [99.8, 100] | 2,000/2,000 | 全回で違う | 576 |
+| `dkw`（逐次、幅 0.15）、3 指標 | 100% [99.8, 100] | 2,000/2,000 | 全回で違う | 601 |
+
+逐次で単独の指標（511 件）より多くの標本を使うのは、各指標の水準が厳しくなり、すべての指標の幅が目標に届くまで止まらないためです。
 
 ## 分かったこと
 
@@ -214,10 +241,14 @@ OMP_NUM_THREADS=1 python3 -m tools.validation.coverage_experiment --reps 2000 --
 2. **Q が事象の起こり方に合っていれば、正規近似の区間はほぼ 95% で、効率は大きく上がります。** 片側の事象では Q1・Q1d・Q5 が
    93.8〜95.5% で、通常 MC と比べた効率比は 3σ で 130〜196 倍、4σ で 5,000〜7,200 倍です。両側の事象では Q5（上下の混合）が
    94.0% で、効率比は 3σ で 96 倍、4σ で 3,500 倍です。Q2 は効率が下がり、被覆率も 92〜93% でした。
-3. **片方向の Q を両側の事象に使うと、推定値は真値のほぼ半分になり、被覆率は 0〜1% です。** Q1・Q2 は下側の事象を
-   ほとんど標本化しません。推定値の分散は小さく見えるので、pilot の相対標準誤差では見分けられません（pilot でも推定値は半分でした）。
-   防御的混合（Q1d）にすると推定値の平均は正しくなりますが、下側の事象を引いた回だけ値が跳ぶので、正規近似の区間は
-   24%（3σ）・0.7%（4σ）しか被覆しません。このとき正しいのは保証用の区間だけです。
+3. **片方向の Q を両側の事象に使うと、推定値は真値のほぼ半分になり、被覆率は 0〜1% です。** Q1・Q2 の Gaussian の drift は
+   支持域が全体なので、通常 IS の推定量は不偏です（期待値は真値）。ただし Q が下側の事象を引く確率は極端に小さく、引いた回には
+   極端に大きい重みが付きます。2,000 回の反復でも下側の寄与は観測されず（2,000 回の平均も真値の 0.50 倍）、有限の反復では
+   上側の半分だけが見えます。**推定量の偏りではなく、下側の寄与が実際上観測されない（分散が極端に大きい）ためです**（2026-11-17 に
+   解釈を修正。以前は「偏り」と書いていました）。推定値の分散は小さく見えるので、pilot の相対標準誤差では見分けられません
+   （pilot でも推定値は半分でした）。防御的混合（Q1d）では重みに上限 1/β があり、2,000 回の平均は真値の 1.01 倍と正しくなりますが、
+   下側の事象を引いた回だけ値が跳ぶので（中央値は真値の 0.51 倍）、正規近似の区間は 24%（3σ）・0.7%（4σ）しか被覆しません。
+   このとき正しいのは保証用の区間だけです。
 4. **Student-t（Q4）と、片側の事象での状態依存の平均（Q3）は、重みの裾が重く、N = 1,000 では使えません。** 多くの回で推定値は
    真値より小さく（中央値は真値の 0.25〜0.88 倍）、まれに真値の数十〜188 倍の値が出ます（上位 1% の回が合計の 7〜22% を占める）。
    被覆率は 16〜70%、効率比は 1 未満になる条件もあります。両側の事象での Q3 は、被覆率 91〜92%、効率比 37 倍（3σ）・
@@ -228,6 +259,8 @@ OMP_NUM_THREADS=1 python3 -m tools.validation.coverage_experiment --reps 2000 --
    Q3・Q4 を候補の 1 位に選んでいました。
 5. **Q0（Q = P）は、通常 MC と同じ精度でした。** 効率比は 0.99〜1.3 倍で、IS の集計（対数領域、ゼロ重み）が通常 MC と
    一致することを確かめられます。稀な事象では事象なしの回が多く（3σ 片側 23%、4σ 93〜97%）、正規近似の区間はその分だけ欠けます。
+   区間が欠けた回は「外れ」ではなく「事象が観測されず区間を作れなかった」回なので、全体の被覆率と、区間がある回だけの被覆率を
+   分けて示します。区間がある回だけでは 99.9〜100% で、全体の被覆率（2.9〜94.3%）との差は区間の欠落によるものです。
 6. **通常 MC の Wilson 区間は、4σ 両側で 93.5% [92.3, 94.5] と約束を下回りました。** 事象がほぼ観測されない（93.5% の回で 0 件）
    ためで、上の bernoulli の結果とは別の、極端に稀な事象での性質です。
 
@@ -295,7 +328,8 @@ N = 1,000 の seed とは重なりません。2026-10-23〜25 に実行しまし
    ただし **Q1 の片側は 93.6〜94.7%** で、モデル A の 3σ・4σ の片側は Clopper-Pearson 区間の上端が 94.6% と、名目をわずかに
    下回りました（N = 1,000 では 94.2〜95.5%）。Q1d の 4σ 片側も、上端がわずかに 95% に届きません（94.0% [92.8, 95.0]）。正規近似の区間には保証がなく、N を増やせば必ず 95% に近づくわけではありません。
 3. **片方向の Q を両側の事象に使った場合（Q1・Q2）は、N を増やしても推定値は真値の 0.50 倍のままで、被覆率は 0% です。**
-   相対 RMSE は 0.50 から縮みません（×1.00）。偏りが原因なので、標本数では直りません。防御的混合（Q1d）は、3σ 両側では
+   相対 RMSE は 0.50 から縮みません（×1.00）。推定量は不偏ですが、下側の寄与が実際上観測されない状態は N を 10 倍にしても
+   変わらず、現実的な標本数では直りません（2026-11-17 に解釈を修正）。防御的混合（Q1d）は、3σ 両側では
    被覆率が 23.8% → 93.7% に上がりましたが、4σ 両側では 0.7% → 6.2% にとどまります（中央値は真値の 0.50 倍のまま）。
    下側の事象を引く確率が β × P（下側）≈ 6×10⁻⁶ なので、N = 10,000 でもほとんど引けないためです。
 4. **Q3・Q4 は、片側の事象では N を 10 倍にしても被覆率が上がりません（Q3 62〜66%、Q4 40〜47%、モデル B は 16〜22%）。**
@@ -305,6 +339,7 @@ N = 1,000 の seed とは重なりません。2026-10-23〜25 に実行しまし
    真値の 0.90〜0.93 倍のまま、被覆率も上がっていません。両側の Q3 は 92.3〜94.0% で、使える範囲のままです。
 5. **Q0（Q = P）は、N = 10,000 でも通常 MC と同じ精度でした**（効率比 1.00〜1.06、相対 RMSE ×3.09〜3.17）。3σ では事象なしの回が
    なくなり、被覆率は 94.8〜94.9% です。4σ ではまだ 52〜73% の回で事象が出ず、被覆率は 27〜48% です。
+   区間がある回だけの被覆率は 94.8〜100% です。
 6. **通常 MC の Wilson 区間は、全条件で 94.2〜97.3% でした。** N = 1,000 で下回った 4σ 両側（93.5%）も、97.3% になりました。
 
 ### 再現
@@ -330,6 +365,110 @@ done
 - 1 経路の時間は N = 10,000 で 1.7〜3.3 ms（28 並列）。35 条件の合計は約 34 時間でした。
 - 真値があるのは A・B だけです。モデル C・D（U ターン）は参照の MC と比べます（`tools/validation/compare_to_reference.py`）。
 - Q の候補は pilot で選んだ 1 つずつです。Q3・Q4 の結果は、この調整のしかたでの結果で、状態依存の平均や Student-t 一般の性質ではありません。
+
+## 正解が分かる対象での追加検証（2026-11-17）
+
+これまで確かめていなかった手法（FT4D、自己正規化 IS、重み付き逐次判定、GP 探索）と、DKW の別の分位点・分布関数の帯全体を、
+正解が分かる 2 つの対象で確かめました。条件は実行前に固定しました。
+
+- 有限二状態 [targets/two_state/](../../targets/two_state/)：Y は P のもとで Bernoulli(p)、Q のもとで Bernoulli(q)。重みは p/q と (1−p)/(1−q) の 2 値です。
+- 既知の領域 [targets/known_region/](../../targets/known_region/)：[−1, 1]² の半平面 x1 + x2 ≥ 0 と、中心 (0.2, −0.2)・半径 0.2 の円です。
+
+### 方法
+
+- 道具：`tools/validation/ch6_pending/`（入口は `run.py`）。どの項目も本番の共通コードを通します。具体的には、`ImportanceSamplingRunner`、
+  評価の自己正規化 IS・重み付き逐次、本番の 3 段階の GP 探索、`FT4DCalculator`、DKW の停止規則のクラスです。DKW の停止規則は、
+  分位点 q だけを変えて組み立てます。
+- 正解との比較は、被検査のコードを使わずに別に書いた計算で行います。使った計算は、有限和、(n, K_n) の再帰による停止確率、
+  正確な二項分布の裾、Kolmogorov 分布（`scipy.stats.kstwo`）、集合の列挙、解析的な領域です。
+- くり返し：GP は各条件 100 回、それ以外は各条件 2,000 回。合計 40,400 回、30 並列で約 7 時間でした（コミット `a9e9e10`、
+  `artifacts/ch6_pending_20261117/`）。種の範囲は項目ごとに分けました。表の [ ] は割合そのものの 95% Clopper-Pearson 区間です。
+
+### 結果
+
+| 項目 | 条件 | 結果 | 正解（独立計算） |
+|---|---|---|---|
+| FT4D の集合計算 | 重複・互いに素・包含・複合木 | 集合ありの率はすべて一致、率だけの min は常に上界 | 集合の列挙 |
+| FT4D の認識率判定 | r0 = 0.9、ε = 0.025、3 事象、δ = 0.05 | n = 3830、閾値 3543 | 同じ値 |
+| 〃 | 真の r = 0.925 | 合格率 49.25% [47.04, 51.47] | 50.96% |
+| 〃 | 真の r = 0.899 / 0.95 | 0/2000 / 2000/2000 | 1.4×10⁻⁸ / ≈ 1 |
+| 自己正規化 IS | p = 0.01、q = 0.1、N = 1,000 | 被覆率 94.40% [93.30, 95.37] | 94.44% |
+| 重み付き逐次判定 | q = 0.5、W = 2、仮説 ≤ 0.1 / ≥ 0.3、δ = 0.05、上限 20,000 | p = 0.05：全回で正しく帰無（中央値 18,699 件）。p = 0.1・0.2・0.3：全回で未決着。p = 0.5：全回で正しく対立（中央値 852 件）。どの判断時点でも区間は真値を外さず | 同じ（停止数の中央値も一致） |
+| 正規近似の幅で止める IS | p = 0.01、q = 0.1、全幅 0.01 | 停止時の被覆率 74.40% [72.43, 76.30]（分散 0 の修正後。修正前 73.75%） | 保証なし（区間の計算は全回一致） |
+| DKW の帯全体 | n = 4612（k = 1） | 帯が分布関数を含む 94.40% [93.30, 95.37] | 95.07% |
+| 〃 | n = 4700（k = 1） | 95.25% [94.22, 96.14] | 95.07% |
+| 〃 | n = 5985（k = 3、δ/3） | 98.45% [97.81, 98.94] | 98.36% |
+| DKW の別の分位点 | Exp(1)、固定 n = 1,000、u = 0.5 / 0.95 | 99.35% / 100% | ≥ 95% |
+| 〃 | 固定 n = 500、u = 0.95 | 100%（上端は全回 +∞） | ≥ 95% |
+| 〃 | 逐次（幅 0.3）、u = 0.5 | 100%（中央値 1,690 件 / 段階ごとの方式 800 件） | ≥ 95% |
+
+GP 探索は、同じ点数で一様に選んだ場合と、同じ学習の規則で比べました（予測領域は GP の平均 > 0.5、201 × 201 格子）。
+
+| 領域 | 予算 | IoU の平均（GP / 一様） | 境界距離の平均（GP / 一様） | 発見率（GP / 一様） |
+|---|---|---|---|---|
+| 半平面 | 100 | 0.881 / 0.925 | 0.109 / 0.063 | 100% / 100% |
+| 半平面 | 200 | 0.906 / 0.953 | 0.106 / 0.034 | 100% / 100% |
+| 円 | 100 | 0.770 / 0.499 | 0.023 / 0.050 | 95% / 98% |
+| 円 | 200 | 0.873 / 0.664 | 0.012 / 0.032 | 100% / 100% |
+
+### 分かったこと
+
+1. **自己正規化 IS の丸めの不具合を直しました。** 有限和との照合で、全標本が事象（k = N）のときだけ一致しませんでした。
+   正規化した重みを 1 つずつ丸めてから足していたため、推定値が 1.0000000000000007 と 1 を超え、区間が失われていました。
+   推定値を「重み × 値の和 ÷ 重みの和」の 1 回の割り算に直しました（コミット `a9e9e10`）。この形では推定値が常に [0, 1] に入ります。
+   無作為な重みの試験では、直す前の形は 3,733 回 [0, 1] の外に出て、直した後は 0 回でした
+   （`artifacts/ch6_snis_fix_20261117/`）。2026-10-09 の PRISM の自己正規化 IS 284 件は、この場合に当たっていませんでした。
+2. 自己正規化 IS の反復では、bias が 7.6×10⁻⁵ で、正確値 9.9×10⁻⁶ から標準誤差の 2.8 倍離れていました。原因は、この 2,000 回の
+   事象数の平均が 100.60（期待 100）だったことです。推定値は事象数の関数として正確に一致し、事象数も種から正確に再現できました。
+   別の種で引いた 20,000 回では平均が 99.93 でした。以上から偶然と判断しました。
+3. 重み付き逐次判定は保証どおりで、結果と停止数の分布も正確計算と一致しました。ただし、重みの上限 W = 2 の Hoeffding 半径は保守的です。
+   上限 20,000 件の中では、仮説の境界（0.1・0.3）や間の値（0.2）は決着しません。
+4. **正規近似の幅で止める方式は、保証のある方式の代わりになりません。** 推定値が真値より小さい回は分散も小さく見積もられ、
+   早く止まります。そのため、推定値が真値未満で止まった回の被覆率は 58%、それ以外は 96% でした。
+   標本の分散で幅を決めて逐次に止める方式は漸近的にしか被覆率を保証せず（Chow and Robbins 1965、Glynn and Whitt 1992）、
+   有限標本では被覆率が名目を下回ることが知られています（Singham and Schruben 2012、Singham 2014）。今回の結果はこれと一致します。
+   改善策（最初の標本数を増やす、幅に正の項を足す）は方式の変更になるため、入れていません。
+5. **（修正済み）全ての寄与が等しいとき、幅 0 の区間を出していました。** 修正前の実行では、2,000 回中 13 回で最初の 2 標本がどちらも事象でした。
+   寄与が等しいので標本の分散が 0 になり、幅 0 の区間で n = 2 で止まっていました。自己正規化 IS も、全標本が事象のときに区間 (1, 1) を
+   出していました。分散 0 は、事象がない場合と同じく誤差について情報がない状態です。そこで、通常 IS と自己正規化 IS の両方で、
+   この場合は点推定だけを出して区間を出さないように直しました（コミット `34bc789`）。幅で止める規則は標本を集め続けます。
+   同じ種で実行し直すと、変わったのはこの 13 回だけで（108〜180 標本で止まり、すべて被覆）、被覆率は 73.75% から 74.40% に、
+   RMSE は 0.0082 から 0.0038 になりました（`artifacts/ch6_is4w_zero_variance_fix_20261117/`）。自己正規化 IS の有限和との照合も、
+   新しい規則で全ての k が一致しました。重みが連続な対象（AWSIM・SDE）で寄与が全て等しくなるのは事象がない場合だけなので、
+   既存の結果には影響しません。
+6. DKW は分布関数の帯全体でも、5% 点以外の分位点でも保証どおりでした。帯の被覆率は Kolmogorov 分布の正確値と一致します
+   （DKW の定数は n が大きいとほぼ正確なので、95% に近い値になります）。
+7. GP 探索の良し悪しは領域によります。小さな円では境界をよく捉えましたが、大きな半平面では一様に選んだ場合より悪く、
+   回によるばらつきも大きくなりました（予算 100 で IoU の 5% 点は 0.48）。
+
+### 再現
+
+```bash
+OMP_NUM_THREADS=1 python3 -m tools.validation.ch6_pending.run --workers 30 \
+  --output-dir artifacts/ch6_pending
+```
+
+`--pilot 3` のように回数を与えると、各条件をその回数だけ動かして所要時間を見積もれます。`--items` で項目を選べます。途中で止めても、同じコマンドで `runs.jsonl` から続きを実行します。
+結果は `summary.json`（反復の集計）、`independent_checks.json`（独立計算）、`p1_tables.json`（既存の個票の再集計）、`runs_<項目>.csv` に保存されます。
+
+### 制約
+
+- 対象は正解を式で書ける単純なものです。手法の計算と保証の確認であり、実際の対象での性能を示すものではありません。
+- 誤りの確率が非常に小さい条件（FT4D の誤合格、重み付き逐次の非被覆）では、0/2,000 は「稀な誤りがない」ことの精密な確認ではありません。
+  その確率は正確計算で確かめています。
+- GP は各条件 100 回で、2 つの形と 2 つの予算だけです。
+
+### 参考文献
+
+- Y. S. Chow, H. Robbins. On the Asymptotic Theory of Fixed-Width Sequential Confidence Intervals for the Mean.
+  *The Annals of Mathematical Statistics* 36(2):457–462, 1965. doi:10.1214/aoms/1177700156
+- P. W. Glynn, W. Whitt. The Asymptotic Validity of Sequential Stopping Rules for Stochastic Simulations.
+  *The Annals of Applied Probability* 2(1):180–198, 1992. doi:10.1214/aoap/1177005777
+- D. I. Singham, L. W. Schruben. Finite-Sample Performance of Absolute Precision Stopping Rules.
+  *INFORMS Journal on Computing* 24(4):624–635, 2012. doi:10.1287/ijoc.1110.0471
+- D. I. Singham. Selecting Stopping Rules for Confidence Interval Procedures.
+  *ACM Transactions on Modeling and Computer Simulation* 24(3):18, 2014. doi:10.1145/2627734
+- J. Wu, R. Kawai. Stopping Rules for Monte Carlo Methods: A Review. arXiv:2510.22688 [stat.ME], 2025（第 3 版 2026）.
 
 ---
 
@@ -364,6 +503,13 @@ AWSIM, PRISM, and dynamics.
 - Repetitions: 2,000 per condition. The brackets [ ] are 95% Clopper-Pearson intervals of the coverage itself.
 - Run on 2026-10-18 (code from commit `d9028e8` on). The DKW rows were measured again on 2026-10-19 after fixing the legacy interval
   ends (Finding 4) and the evaluation schedule of sequential `dkw` (Finding 3); the earlier values are kept in ( ).
+- Originals: the per-repetition files of 2026-10-18 are in `artifacts/coverage_20261018_iid_v2/` (legacy statistical modes) and
+  `artifacts/coverage_20261018_rules/` (`--stopping-rule`). The files of the DKW rows measured again on 2026-10-19 were not kept, so
+  those conditions were run again on 2026-11-17 with the same settings and seeds (commit `b7d3282`,
+  `artifacts/coverage_20261117_dkw_remeasure/`); every coverage and mean sample count in the tables was reproduced.
+- Published per-repetition files: copies of the runs cited here that were taken with the fixed code are in
+  [results/validation/](../../results/validation/) (see the README there). Runs taken with code before a fix are not published:
+  the values in ( ), that is the DKW rows of 2026-10-18, and the IS-4-WIDTH runs before the zero-width interval fix.
 
 ## Results
 
@@ -406,6 +552,28 @@ AWSIM, PRISM, and dynamics.
 | `dkw_sequential_stagewise` (width 0.15, the same as IID-path `dkw`) | 100% [99.8, 100] | 508 |
 | `sprt_wald`, true p=0.1 / 0.05 | 94.95% / 96.65% | 145 / 163 |
 | `ebstop_anytime` | 100% [99.8, 100] | 3,417 |
+
+### Several DKW metrics at once (`--dkw-simultaneous`, 2026-11-17)
+
+`--dkw-simultaneous` of `DKWModeRunner` evaluates k metrics together, each interval at confidence 1 − δ/k (1 − δ/(2^s k) at stage s
+when sequential; Bonferroni). The truths are the 5% quantiles of Exponential(1) and Beta(2,5) (independent of each other) and of t²
+(completely dependent on t) from the bernoulli target; a run is correct when every interval contains its truth. DKW intervals are
+conservative, so coverage alone cannot tell whether the budget was split. Each run therefore also recomputed every interval from the
+samples it used, without the code under test, and recorded whether it equals the interval at δ/k (the check) and whether the
+uncorrected interval differs (whether the check can tell the two apart) (commit `b7d3282`,
+`artifacts/coverage_20261117_dkw_simultaneous/`).
+
+| Condition | All intervals correct | Interval check | Differs from uncorrected | Mean samples |
+|---|---|---|---|---|
+| `dkw_fixed`, n = 2,000, 2 independent metrics | 100% [99.8, 100] | 2,000/2,000 equal | in every run | 2,000 |
+| `dkw_fixed`, n = 2,000, 2 dependent metrics | 100% [99.8, 100] | 2,000/2,000 | in every run | 2,000 |
+| `dkw_fixed`, n = 2,000, 3 metrics | 100% [99.8, 100] | 2,000/2,000 | in every run | 2,000 |
+| `dkw` (sequential, width 0.15), 2 independent metrics | 100% [99.8, 100] | 2,000/2,000 | in every run | 578 |
+| `dkw` (sequential, width 0.15), 2 dependent metrics | 100% [99.8, 100] | 2,000/2,000 | in every run | 576 |
+| `dkw` (sequential, width 0.15), 3 metrics | 100% [99.8, 100] | 2,000/2,000 | in every run | 601 |
+
+Sequential runs use more samples than a single metric (511) because each metric's level is stricter and the run stops only when every
+metric's width reaches the target.
 
 ## Findings
 
@@ -559,10 +727,15 @@ Brackets [ ] are 95% Clopper-Pearson intervals of the coverage. Bold marks an up
 2. **When Q matches how the event happens, the normal-approximation interval is close to 95% and the efficiency gain is large.** For
    upper events Q1, Q1d and Q5 cover 93.8–95.5%, with efficiency 130–196 at 3σ and 5,000–7,200 at 4σ. For two-sided events Q5 (an
    up/down mixture) covers 94.0%, with efficiency 96 at 3σ and 3,500 at 4σ. Q2 is less efficient and covers 92–93%.
-3. **A one-way Q on a two-sided event estimates about half the truth and covers 0–1%.** Q1 and Q2 almost never sample the lower event.
-   The estimates look precise, so the pilot's relative standard error cannot detect this (the pilot estimate was also half).
-   The defensive mixture (Q1d) makes the mean correct, but a run jumps only when it draws a lower event, so the normal interval covers
-   only 24% (3σ) and 0.7% (4σ). Only the guarantee intervals are right here.
+3. **A one-way Q on a two-sided event estimates about half the truth and covers 0–1%.** The Gaussian drifts of Q1 and Q2 have full
+   support, so the ordinary IS estimator is unbiased (its expectation is the truth). But Q draws the lower event with an extremely small
+   probability, and such a draw gets an extremely large weight. Even over 2,000 repetitions the lower contribution is never observed (the
+   mean of the 2,000 estimates is also 0.50 of the truth): finite repetitions see only the upper half. **This is not a bias of the
+   estimator but a lower contribution that is practically never observed (an extremely large variance)** (reinterpreted on 2026-11-17;
+   earlier text called it a bias). The estimates look precise, so the pilot's relative standard error cannot detect this (the pilot
+   estimate was also half). The defensive mixture (Q1d) bounds the weight by 1/β and the mean of 2,000 runs is correct (1.01 of the
+   truth), but a run jumps only when it draws a lower event (median 0.51 of the truth), so the normal interval covers only 24% (3σ) and
+   0.7% (4σ). Only the guarantee intervals are right here.
 4. **Student-t (Q4), and the state-dependent mean (Q3) on upper events, have heavy-tailed weights and are unusable at N = 1,000.**
    Most runs underestimate (medians 0.25–0.88 of the truth) and rare runs give tens to 188 times the truth (the top 1% of runs hold
    7–22% of the total). Coverage is 16–70%, and the efficiency is below 1 in some conditions. Q3 on two-sided events covers 91–92% with
@@ -573,6 +746,9 @@ Brackets [ ] are 95% Clopper-Pearson intervals of the coverage. Bold marks an up
    (1,000 paths × a few trials) could not tell and ranked Q3 and Q4 first among their candidates.
 5. **Q0 (Q = P) matches plain MC:** efficiency 0.99–1.3, confirming that the IS aggregation (log space, zero weights) agrees with plain
    MC. Rare events often have no event (23% at 3σ upper, 93–97% at 4σ), and the normal interval is missing in those runs.
+   A run without an interval is not a miss but a run in which no event was observed and no interval could be formed, so the coverage
+   over all runs and the coverage over runs with an interval are reported separately. Over runs with an interval it is 99.9–100%;
+   the gap to the coverage over all runs (2.9–94.3%) is due to missing intervals.
 6. **Plain MC's Wilson interval falls short at 4σ two-sided: 93.5% [92.3, 94.5].** Events are almost never observed (0 events in 93.5%
    of runs); this is a property of extremely rare events, separate from the bernoulli results above.
 
@@ -640,7 +816,8 @@ Efficiency and the mean/median estimates are at N = 10,000.
    Clopper-Pearson interval is 94.6%, slightly below nominal (94.2–95.5% at N = 1,000). Q1d at 4σ upper also falls just short (94.0% [92.8, 95.0]). The normal interval has no guarantee, and a
    larger N does not always bring it closer to 95%.
 3. **A one-way Q on a two-sided event (Q1, Q2) still estimates 0.50 of the truth and covers 0% at N = 10,000.** The relative RMSE
-   stays at 0.50 (×1.00): the cause is bias, which more samples cannot fix. The defensive mixture (Q1d) rose from 23.8% to 93.7% at
+   stays at 0.50 (×1.00): the estimator is unbiased, but the lower contribution stays practically unobserved with 10 times more paths,
+   and no realistic sample size fixes it (reinterpreted on 2026-11-17). The defensive mixture (Q1d) rose from 23.8% to 93.7% at
    3σ two-sided but only from 0.7% to 6.2% at 4σ (median still 0.50 of the truth): a lower event is drawn with probability
    β × P(lower) ≈ 6×10⁻⁶, so it is rarely drawn even with 10,000 paths.
 4. **On upper events Q3 and Q4 do not improve with 10 times more paths (Q3 62–66%, Q4 40–47%, model B 16–22%).** For model B,
@@ -649,7 +826,8 @@ Efficiency and the mean/median estimates are at N = 10,000.
    √10 (×5.4–5.9) only because a few huge values dominated the RMSE at N = 1,000; its median stays at 0.90–0.93 of the truth and its
    coverage did not rise. Q3 on two-sided events stays usable at 92.3–94.0%.
 5. **Q0 (Q = P) still matches plain MC** (efficiency 1.00–1.06, relative RMSE ×3.09–3.17). At 3σ every run now sees events and
-   coverage is 94.8–94.9%; at 4σ 52–73% of runs still see none, and coverage is 27–48%.
+   coverage is 94.8–94.9%; at 4σ 52–73% of runs still see none, and coverage is 27–48%. Over runs with an interval it is
+   94.8–100%.
 6. **Plain MC's Wilson interval covers 94.2–97.3% in all conditions**; 4σ two-sided, below nominal at N = 1,000 (93.5%), is 97.3%.
 
 ### Reproducing
@@ -675,3 +853,103 @@ done
 - A path takes 1.7–3.3 ms at N = 10,000 (28 workers); the 35 conditions took about 34 hours in total.
 - Only A and B have a truth. Models C and D (U-turn) are compared with reference MC (`tools/validation/compare_to_reference.py`).
 - Each Q is the single candidate chosen by the pilot. The Q3/Q4 results describe this tuning, not state-dependent means or Student-t in general.
+
+## Further validation on targets with a known truth (2026-11-17)
+
+Methods that had not been checked yet were checked on two targets whose truth is known: FT4D, self-normalized IS, the weighted sequential decision and GP exploration. The same run also checked DKW at other quantiles and the whole distribution-function band. All conditions were fixed before the run.
+
+- Finite two-state target [targets/two_state/](../../targets/two_state/): Y is Bernoulli(p) under P and Bernoulli(q) under Q. The weight takes two values, p/q and (1−p)/(1−q).
+- Known region [targets/known_region/](../../targets/known_region/): in [−1, 1]², the half-plane x1 + x2 ≥ 0 and the circle with center (0.2, −0.2) and radius 0.2.
+
+### Method
+
+- Tool: `tools/validation/ch6_pending/` (entry point `run.py`). Every item goes through the production code:
+  - `ImportanceSamplingRunner`;
+  - the self-normalized IS and weighted sequential evaluation;
+  - the unchanged three-stage GP exploration;
+  - `FT4DCalculator`;
+  - the DKW stopping-rule classes, built with only the quantile q changed.
+- Each result is compared with a separate calculation that does not use the code under test: finite sums, stopping probabilities by the (n, K_n) recursion, exact binomial tails, the Kolmogorov distribution (`scipy.stats.kstwo`), set enumeration and the analytic regions.
+- Repetitions: 100 per GP condition and 2,000 per condition otherwise. The run had 40,400 repetitions in total and took about 7 hours on 30 workers (commit `a9e9e10`, `artifacts/ch6_pending_20261117/`). Each item has its own seed range. Brackets give the 95% Clopper–Pearson interval of the rate itself.
+
+### Results
+
+| Item | Condition | Result | Truth (independent calculation) |
+|---|---|---|---|
+| FT4D set calculation | overlap, disjoint, inclusion, composite tree | every rate with sets matches; rate-only min is always an upper bound | set enumeration |
+| FT4D recognition test | r0 = 0.9, ε = 0.025, 3 events, δ = 0.05 | n = 3830, threshold 3543 | same |
+| 〃 | true r = 0.925 | pass rate 49.25% [47.04, 51.47] | 50.96% |
+| 〃 | true r = 0.899 / 0.95 | 0/2000 / 2000/2000 | 1.4×10⁻⁸ / ≈ 1 |
+| Self-normalized IS | p = 0.01, q = 0.1, N = 1,000 | coverage 94.40% [93.30, 95.37] | 94.44% |
+| Weighted sequential decision | q = 0.5, W = 2, hypotheses ≤ 0.1 / ≥ 0.3, δ = 0.05, cap 20,000 | p = 0.05: the null was correctly accepted in every run (median 18,699 samples). p = 0.1, 0.2, 0.3: every run undecided. p = 0.5: the alternative was correctly accepted in every run (median 852). The interval never missed the truth at any look | same (median stopping counts also match) |
+| IS stopped by normal-approximation width | p = 0.01, q = 0.1, full width 0.01 | coverage at stop 74.40% [72.43, 76.30] (after the zero-variance fix; 73.75% before) | no guarantee (the interval computation matched in every run) |
+| Whole DKW band | n = 4612 (k = 1) | band contains the distribution function 94.40% [93.30, 95.37] | 95.07% |
+| 〃 | n = 4700 (k = 1) | 95.25% [94.22, 96.14] | 95.07% |
+| 〃 | n = 5985 (k = 3, δ/3) | 98.45% [97.81, 98.94] | 98.36% |
+| DKW at other quantiles | Exp(1), fixed n = 1,000, u = 0.5 / 0.95 | 99.35% / 100% | ≥ 95% |
+| 〃 | fixed n = 500, u = 0.95 | 100% (upper end +∞ in every run) | ≥ 95% |
+| 〃 | sequential (width 0.3), u = 0.5 | 100% (median 1,690 samples / stagewise 800) | ≥ 95% |
+
+GP exploration was compared with a uniform choice of the same number of points and the same fitting rule. The predicted region is where the GP mean is above 0.5, on a 201 × 201 grid.
+
+| Region | Budget | Mean IoU (GP / uniform) | Mean boundary distance (GP / uniform) | Discovery rate (GP / uniform) |
+|---|---|---|---|---|
+| half-plane | 100 | 0.881 / 0.925 | 0.109 / 0.063 | 100% / 100% |
+| half-plane | 200 | 0.906 / 0.953 | 0.106 / 0.034 | 100% / 100% |
+| circle | 100 | 0.770 / 0.499 | 0.023 / 0.050 | 95% / 98% |
+| circle | 200 | 0.873 / 0.664 | 0.012 / 0.032 | 100% / 100% |
+
+### Findings
+
+1. **A rounding defect in self-normalized IS was fixed.**
+   - The comparison with the finite sum failed only when every sample was an event (k = N). The normalized weights were rounded one by one before being summed. The estimate became 1.0000000000000007 and lost its interval.
+   - The estimate is now one division: (sum of weight × value) / (sum of weights) (commit `a9e9e10`). It always stays in [0, 1].
+   - In a test with random weights, the old form left [0, 1] 3,733 times and the new form 0 times (`artifacts/ch6_snis_fix_20261117/`).
+   - The 284 PRISM self-normalized IS results of 2026-10-09 never hit this case.
+2. Self-normalized IS had a bias of 7.6×10⁻⁵ in the repetitions. The exact value is 9.9×10⁻⁶, so the gap is 2.8 standard errors.
+   - The cause is the mean event count of these 2,000 runs: 100.60, against an expected 100.
+   - Given the event count, the estimate matched exactly, and the event counts were reproduced exactly from the seeds.
+   - 20,000 new runs with other seeds gave a mean of 99.93.
+   - The gap is therefore chance.
+3. The weighted sequential decision kept its guarantee. Its outcomes and stopping-count distribution matched the exact calculation. However, the Hoeffding radius with weight bound W = 2 is conservative. Within the 20,000-sample cap, the hypothesis boundaries (0.1, 0.3) and the value between them (0.2) are never decided.
+4. **Stopping on the normal-approximation width does not replace a guaranteed method.**
+   - Runs whose estimate is below the truth also have a smaller estimated variance, so they stop early. Coverage was 58% in runs that stopped with the estimate below the truth and 96% in the other runs.
+   - A sequential rule that sets the width from the sample variance has only an asymptotic coverage guarantee (Chow and Robbins 1965; Glynn and Whitt 1992). Its finite-sample coverage is known to fall below nominal (Singham and Schruben 2012; Singham 2014). This result agrees.
+   - The known remedies (a larger initial sample, a positive term added to the width) change the method, so they were not added.
+5. **(Fixed) Equal contributions gave a zero-width interval.**
+   - In the run before the fix, 13 of the 2,000 runs had two events as their first two samples. The contributions were equal, so the sample variance was 0 and the run stopped at n = 2 with a zero-width interval. Self-normalized IS likewise gave the interval (1, 1) when every sample was an event.
+   - Zero variance carries no information about the error, just like no observed event. Both ordinary and self-normalized IS now report the point estimate without an interval in this case (commit `34bc789`), so a width stop keeps sampling.
+   - Rerun with the same seeds, only those 13 runs changed: they stopped after 108–180 samples and all covered. Coverage went from 73.75% to 74.40% and RMSE from 0.0082 to 0.0038 (`artifacts/ch6_is4w_zero_variance_fix_20261117/`). The finite-sum check of self-normalized IS matched for every k under the new rule.
+   - With continuous weights (AWSIM, SDE), all contributions are equal only when there is no event, so existing results are unaffected.
+6. DKW kept its guarantee for the whole distribution-function band and at quantiles other than the 5% point. The band coverage matches the exact Kolmogorov value. It is close to 95% because the DKW constant is nearly tight for large n.
+7. Whether GP exploration helps depends on the region.
+   - It found the boundary of the small circle well.
+   - On the large half-plane it was worse than the uniform choice and varied more from run to run (5% point of IoU 0.48 at budget 100).
+
+### Reproducing
+
+```bash
+OMP_NUM_THREADS=1 python3 -m tools.validation.ch6_pending.run --workers 30 \
+  --output-dir artifacts/ch6_pending
+```
+
+`--pilot 3` (any count) runs each condition that many times to estimate the cost; `--items` selects items. A stopped run continues from `runs.jsonl` when given the same command. The results are saved to:
+
+- `summary.json`: the aggregated repetitions;
+- `independent_checks.json`: the independent calculations;
+- `p1_tables.json`: re-aggregation of the existing per-run records;
+- `runs_<item>.csv`: the per-run records of each item.
+
+### Limitations
+
+- The targets are simple ones whose truth has a formula. The checks cover the methods' computation and guarantees, not performance on real targets.
+- Where the error probability is tiny (an FT4D false pass, non-coverage of the weighted sequential interval), 0/2,000 does not by itself show that rare errors are absent. Those probabilities were checked by exact calculation.
+- GP has 100 runs per condition, with only two shapes and two budgets.
+
+### References
+
+- Y. S. Chow, H. Robbins. On the Asymptotic Theory of Fixed-Width Sequential Confidence Intervals for the Mean. *The Annals of Mathematical Statistics* 36(2):457–462, 1965. doi:10.1214/aoms/1177700156
+- P. W. Glynn, W. Whitt. The Asymptotic Validity of Sequential Stopping Rules for Stochastic Simulations. *The Annals of Applied Probability* 2(1):180–198, 1992. doi:10.1214/aoap/1177005777
+- D. I. Singham, L. W. Schruben. Finite-Sample Performance of Absolute Precision Stopping Rules. *INFORMS Journal on Computing* 24(4):624–635, 2012. doi:10.1287/ijoc.1110.0471
+- D. I. Singham. Selecting Stopping Rules for Confidence Interval Procedures. *ACM Transactions on Modeling and Computer Simulation* 24(3):18, 2014. doi:10.1145/2627734
+- J. Wu, R. Kawai. Stopping Rules for Monte Carlo Methods: A Review. arXiv:2510.22688 [stat.ME], 2025 (version 3, 2026).

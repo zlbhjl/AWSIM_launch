@@ -24,6 +24,7 @@ from __future__ import annotations
 import hashlib
 import importlib
 import json
+import math
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -256,6 +257,7 @@ class RegionSamplingStrategy:
         simultaneous: bool = False,
         max_samples: int | None = None,
         random_seed: int = 42,
+        dkw_target_metric: str | None = None,
         dkw_minimum_value: float | None = None,
         services: Mapping[str, object] | None = None,
         **method_options: object,
@@ -288,7 +290,7 @@ class RegionSamplingStrategy:
             "sprt": services.get("sprt") or SPRTService(),
             "ebstop": services.get("ebstop") or EBStopService(),
         }
-        self.dkw_target_metric = str(strategy_settings.get("dkw_target_metric", "min_ttc"))
+        self.dkw_target_metric = str(dkw_target_metric or strategy_settings.get("dkw_target_metric", "min_ttc"))
         self.dkw_target_metrics = [str(m) for m in strategy_settings.get("dkw_target_metrics", ["min_ttc", "min_distance"])]
         self.dkw_mode = DKWModeRunner.from_runtime_config(
             param_names=self.param_names, target_metric=self.dkw_target_metric, target_metrics=self.dkw_target_metrics,
@@ -428,8 +430,12 @@ class RegionSamplingStrategy:
     # and decides on the full sample; it evaluates again only when the ordered
     # prefix has grown, not at every poll of the orchestrator.
 
+    def _issue_limit(self) -> int:
+        """How many samples may be issued in all (max_samples here; see ComposedRegionSamplingStrategy)."""
+        return self.max_samples
+
     def _at_issue_cap(self) -> bool:
-        return self._next_sample_index - 1 >= self.max_samples
+        return self._next_sample_index - 1 >= self._issue_limit()
 
     def _prefix_size(self) -> int:
         return 0 if self._own_samples is None else len(self._own_samples)
@@ -441,7 +447,7 @@ class RegionSamplingStrategy:
     def _wait(self) -> dict[str, object]:
         self._waited_at_prefix = self._prefix_size()
         return {"system_command": WAIT_COMMAND,
-                "reason": f"all {self.max_samples} samples issued; waiting for {self.pending_samples} result(s)"}
+                "reason": f"all {self._issue_limit()} samples issued; waiting for {self.pending_samples} result(s)"}
 
     def decide_next_target(self) -> dict[str, object]:
         """The next point to run (with its reason), a wait, or a stop command.
@@ -599,13 +605,33 @@ class ComposedRegionSamplingStrategy(RegionSamplingStrategy):
     statistical strategies with a rule. A uniform draw over fixed ranges (a
     named region's ranges are fixed before sampling) gives independent samples,
     so the rule's guarantee applies to the sample kind ``iid_uniform``.
+
+    Under a DKW rule, ``max_samples`` is the number of values the band is built
+    on: the rule counts only successful samples with a value of the metric. A
+    sample that stays unresolved (every attempt failed, or lost) or gives no
+    value is replaced by a new sample (the next draw), so the band is built on
+    exactly ``max_samples`` values. The new samples depend only on how many
+    samples failed, never on the values, and the first ``max_samples`` values in
+    sample order are i.i.d. from the metric's distribution among successful runs
+    (inverse sampling). At most ``max_issued_samples`` samples are issued in all
+    (default: max_samples plus 10 %). Without this the fixed-size DKW rule never
+    decided once a sample stayed unresolved (E1 of the paper plan, 2026-11-08).
+    The other rules keep the cap of ``max_samples`` issued samples.
     """
 
-    def __init__(self, *, stopping_rule, stopping_metric: str, **kwargs: object) -> None:
+    def __init__(self, *, stopping_rule, stopping_metric: str, max_issued_samples: int | None = None,
+                 **kwargs: object) -> None:
         from contracts.experiment import SampleKind
         from orchestration.composed_strategy import StoppingRuleService
 
         super().__init__(**kwargs)
+        if max_issued_samples is None:
+            max_issued_samples = self.max_samples + math.ceil(0.1 * self.max_samples)
+        if int(max_issued_samples) < self.max_samples:
+            raise ValueError(
+                f"max_issued_samples={max_issued_samples} must be at least max_samples={self.max_samples}"
+            )
+        self.max_issued_samples = int(max_issued_samples)
         self.rule = stopping_rule
         self.statistical_service = StoppingRuleService(stopping_rule, SampleKind.IID_UNIFORM)
         self.statistical_request = StatisticalRequest(
@@ -617,6 +643,28 @@ class ComposedRegionSamplingStrategy(RegionSamplingStrategy):
 
     def _draws_made(self) -> int:
         return self.draw
+
+    # --- DKW: replace the samples that give no value --------------------------------
+
+    def _fills_to_value_count(self) -> bool:
+        return self.rule.spec.method == "dkw"
+
+    def _value_count(self) -> int:
+        """Values the rule sees in the ordered prefix (successful samples with a value of the metric)."""
+        from evaluation.stopping_rules import _metric_values
+
+        return len(_metric_values(self._own_samples, self.statistical_request.metric))
+
+    def _missing_values(self) -> int:
+        """Resolved samples of the ordered prefix that give the rule no value (unresolved, lost or no metric)."""
+        summary = self.latest_sample_summary or {}
+        resolved = int(summary.get("used_samples", 0) or 0)
+        return max(resolved - self._value_count(), 0) if resolved else 0
+
+    def _issue_limit(self) -> int:
+        if not self._fills_to_value_count():
+            return self.max_samples
+        return min(self.max_samples + self._missing_values(), self.max_issued_samples)
 
     def _decide(self) -> dict[str, object]:
         dataset = self.dataset_repository.load_dataset()
@@ -635,7 +683,13 @@ class ComposedRegionSamplingStrategy(RegionSamplingStrategy):
         if self._at_issue_cap():
             if self.pending_samples > 0:
                 return self._wait()
-            self.stop_reason = f"Statistical sampling reached max_samples={self.max_samples}"
+            if self._fills_to_value_count():
+                self.stop_reason = (
+                    f"Statistical sampling reached max_issued_samples={self.max_issued_samples} with "
+                    f"{self._value_count()} of the max_samples={self.max_samples} values the rule needs"
+                )
+            else:
+                self.stop_reason = f"Statistical sampling reached max_samples={self.max_samples}"
             return {"system_command": "stop", "reason": self.stop_reason}
         point, next_draw = self.sampler.next_inside(self.draw_base + self.draw)
         self.draw = next_draw - self.draw_base
@@ -677,7 +731,17 @@ class ComposedRegionSamplingStrategy(RegionSamplingStrategy):
             "sample": self.latest_sample_summary,
             **unresolved_payload(self.latest_sample_summary, resolved_values,
                                  confidence=float(self.statistical_request.confidence or 0.95)),
+            **self._replacement_payload(),
         }
+
+    def _replacement_payload(self) -> dict[str, object]:
+        """Under a DKW rule: how many samples were issued to get the values (the replaced ones included)."""
+        if not self._fills_to_value_count():
+            return {}
+        return {"value_replacement": {
+            "issued_samples": self._next_sample_index - 1, "values": self._value_count(),
+            "replaced_samples": self._missing_values(), "max_issued_samples": self.max_issued_samples,
+        }}
 
 
 def _rule_stop_reason(report: StatisticalReport, max_samples: int) -> str:
@@ -706,7 +770,8 @@ def build_composed_region_strategy(orchestrator, config) -> ComposedRegionSampli
     )
     metrics = {
         "binary": settings["binomial_target"], "sprt": settings["sprt_target"],
-        "dkw": str(_load_strategy_settings_from_config(module).get("dkw_target_metric", "min_ttc")),
+        "dkw": str(getattr(config, "dkw_target_metric", None)
+                   or _load_strategy_settings_from_config(module).get("dkw_target_metric", "min_ttc")),
         "ebstop": settings["ebstop_target"],
         "minimum_dkw_value": load_statistical_target_profile(config.target).minimum_dkw_value,
     }
@@ -714,6 +779,7 @@ def build_composed_region_strategy(orchestrator, config) -> ComposedRegionSampli
     return build_region_sampling_strategy(
         orchestrator, config, strategy_class=ComposedRegionSamplingStrategy,
         stopping_rule=rule, stopping_metric=_metric_for(rule, metrics),
+        max_issued_samples=getattr(config, "max_issued_samples", None),
     )
 
 
@@ -743,6 +809,8 @@ def build_region_sampling_strategy(orchestrator, config, *, region_vocabulary=No
         region_vocabulary=region_vocabulary,
         bounds=config.dkw_bounds,
         region=config.dkw_region,
+        random_seed=config.sampling_seed,
+        dkw_target_metric=getattr(config, "dkw_target_metric", None),
         pure_smc=config.dkw_pure_smc,
         simultaneous=config.dkw_simultaneous,
         max_samples=config.max_samples,

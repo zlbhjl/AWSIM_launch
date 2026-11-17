@@ -1,0 +1,6 @@
+dkw_runner_simul_fixed_n2000_indep_k2    1.0000 [0.9982, 1.0000] n~2000
+dkw_runner_simul_fixed_n2000_dep_k2      1.0000 [0.9982, 1.0000] n~2000
+dkw_runner_simul_fixed_n2000_mixed_k3    1.0000 [0.9982, 1.0000] n~2000
+dkw_runner_simul_seq_eps0.15_indep_k2    1.0000 [0.9982, 1.0000] n~578
+dkw_runner_simul_seq_eps0.15_dep_k2      1.0000 [0.9982, 1.0000] n~576
+dkw_runner_simul_seq_eps0.15_mixed_k3    1.0000 [0.9982, 1.0000] n~601

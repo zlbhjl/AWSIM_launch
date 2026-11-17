@@ -1,0 +1,83 @@
+{
+  "commit": "a9e9e1052261c64ff52fbc22d1b0e675bf43c1a3",
+  "worktree_status": "",
+  "started_at": "2026-11-17T12:05:49",
+  "argv": [
+    "/home/passd/AWSIM_launch/tools/validation/ch6_pending/run.py",
+    "--workers",
+    "30",
+    "--output-dir",
+    "artifacts/ch6_pending_20261117"
+  ],
+  "pilot": null,
+  "workers": 30,
+  "items": {
+    "FT-2": {
+      "conditions": [
+        "single_r0.899",
+        "single_r0.925",
+        "single_r0.95",
+        "vector_0.95_0.95_0.95",
+        "vector_0.899_0.95_0.95"
+      ],
+      "reps": 2000,
+      "seed_base": 30000000
+    },
+    "IS-2-SNIS": {
+      "conditions": [
+        "snis_n1000"
+      ],
+      "reps": 2000,
+      "seed_base": 31000000
+    },
+    "IS-4": {
+      "conditions": [
+        "is4_p0.05",
+        "is4_p0.1",
+        "is4_p0.2",
+        "is4_p0.3",
+        "is4_p0.5"
+      ],
+      "reps": 2000,
+      "seed_base": 32000000
+    },
+    "IS-4-WIDTH": {
+      "conditions": [
+        "is4w_p0.01_q0.1_w0.01"
+      ],
+      "reps": 2000,
+      "seed_base": 33000000
+    },
+    "GP-1": {
+      "conditions": [
+        "gp1_halfplane_B100",
+        "gp1_halfplane_B200",
+        "gp1_circle_B100",
+        "gp1_circle_B200"
+      ],
+      "reps": 100,
+      "seed_base": 34000000
+    },
+    "MC-2-CDF-BAND": {
+      "conditions": [
+        "dkw_cdf_band_n4612_k1",
+        "dkw_cdf_band_n4700_k1",
+        "dkw_cdf_band_n5985_k3"
+      ],
+      "reps": 2000,
+      "seed_base": 35000000
+    },
+    "DKW-QUANTILES": {
+      "conditions": [
+        "dkw_fixed_n1000_u0.5",
+        "dkw_fixed_n1000_u0.95",
+        "dkw_fixed_n500_u0.95",
+        "dkw_seq_anytime_u0.5_w0.3",
+        "dkw_seq_stagewise_u0.5_w0.3"
+      ],
+      "reps": 2000,
+      "seed_base": 36000000
+    }
+  },
+  "finished_at": "2026-11-17T19:12:43"
+}

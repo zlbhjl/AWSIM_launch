@@ -8,10 +8,15 @@ an anytime-valid interval and must not be used as a replacement for SPRT.
 Weights are aggregated in log space, so a large log weight does not overflow.
 When the result itself cannot be represented as a float, ``numeric_status`` is
 ``"overflow"`` and the estimate is None; samples are never dropped or clipped
-to hide this.  When no event was observed, or there is only one sample, the
-normal approximation carries no information about the error, so the interval
-is None and ``information`` is ``"insufficient"`` instead of a zero-width
-interval.
+to hide this.  When no event was observed, there is only one sample, or every sample
+contributes the same value (zero sample variance, e.g. every sample is an
+event in a two-valued target), the normal approximation carries no information
+about the error, so the interval is None and ``information`` is
+``"insufficient"`` instead of a zero-width interval. A width-based stop
+therefore keeps sampling instead of stopping on a degenerate interval: a
+sequential width rule must not stop because the variance estimate happens to
+be zero (Glynn and Whitt 1992 add a positive term to the width for this
+reason; Chow and Robbins 1965). The point estimate is still reported.
 """
 
 from __future__ import annotations
@@ -73,7 +78,11 @@ def calculate_importance_sampling_interval(
     values = [sample.value for sample in usable]
     weight_total = sum(scaled_weights)
     normalized_weights = [weight / weight_total for weight in scaled_weights]
-    estimate = sum(weight * value for weight, value in zip(normalized_weights, values, strict=True))
+    # One division of two sums in the same order: every term w * v <= w (v in [0, 1]) and
+    # rounding is monotone, so the numerator never exceeds the denominator and the estimate
+    # stays in [0, 1] (exactly 1.0 when every value is 1). Summing the separately rounded
+    # normalized weights instead could exceed 1 by rounding and lose the interval.
+    estimate = sum(weight * value for weight, value in zip(scaled_weights, values, strict=True)) / weight_total
     result["effective_sample_size"] = 1.0 / sum(weight * weight for weight in normalized_weights)
     result["estimate"] = estimate
     if estimate == 0.0 or len(usable) < 2:
@@ -84,6 +93,10 @@ def calculate_importance_sampling_interval(
         (weight * weight) * ((value - estimate) ** 2)
         for weight, value in zip(normalized_weights, values, strict=True)
     )
+    if variance == 0.0:
+        # Every weighted sample has the estimate's value (e.g. every sample is an event):
+        # the zero estimated error carries no information, as with no observed event.
+        return {**result, **_no_interval("ok")}
     return {**result, **_normal_interval(estimate, sqrt(variance), confidence)}
 
 
@@ -136,12 +149,14 @@ def calculate_standard_importance_sampling_interval(
     scaled_mean = sum(scaled) / count
     scaled_variance = sum((value - scaled_mean) ** 2 for value in scaled) / (count - 1)
     if scaled_variance == 0.0:
-        standard_error = 0.0
-    else:
-        log_standard_error = peak + 0.5 * log(scaled_variance / count)
-        if log_standard_error > LOG_FLOAT_MAX:
-            return {**result, **_no_interval("overflow")}
-        standard_error = exp(log_standard_error)
+        # Every contribution is equal (e.g. the first samples are all events of a
+        # two-valued target): a zero-width interval would only reflect the zero
+        # variance estimate, so report no interval, as with no observed event.
+        return {**result, **_no_interval("ok")}
+    log_standard_error = peak + 0.5 * log(scaled_variance / count)
+    if log_standard_error > LOG_FLOAT_MAX:
+        return {**result, **_no_interval("overflow")}
+    standard_error = exp(log_standard_error)
     return {**result, **_normal_interval(estimate, standard_error, confidence)}
 
 

@@ -11,6 +11,7 @@ from evaluation.importance_sampling import (
     ImportanceSamplingService,
     calculate_importance_sampling_interval,
     calculate_standard_importance_sampling_interval,
+    evaluate_standard_importance_sampling_request,
 )
 
 
@@ -109,3 +110,54 @@ def test_standard_importance_sampling_uses_mean_weighted_contribution() -> None:
     assert result["estimator"] == "ordinary_importance_sampling"
     assert result["estimate"] == pytest.approx(1.0)
 
+
+
+def test_self_normalized_estimate_is_exactly_one_when_every_sample_is_an_event() -> None:
+    """Summing the separately rounded normalized weights pushed the estimate above 1 and lost the interval."""
+    two_state = [_record(f"case-{index}", 1, log_weight=log(0.01 / 0.1)) for index in range(100)]  # k = N = 100
+    unequal = [_record(f"case-{index}", 1, log_weight=0.3 * index - 7.0) for index in range(57)]
+
+    for records in (two_state, unequal):
+        result = calculate_importance_sampling_interval(records, metric="c_failure")
+
+        assert result["estimate"] == 1.0
+        # Zero estimated variance carries no information about the error: no interval.
+        assert result["information"] == "insufficient"
+        assert (result["lower_bound"], result["upper_bound"]) == (None, None)
+
+
+def test_equal_contributions_give_no_zero_width_interval() -> None:
+    """Every contribution equal (zero sample variance): no interval for either estimator.
+
+    Before 2026-11-17 the ordinary estimator returned a zero-width interval, so a
+    width-based stop ended at n = 2 when the first two samples were events.
+    """
+    records = [_record(f"case-{index}", 1, log_weight=log(0.01 / 0.1)) for index in range(2)]
+
+    ordinary = calculate_standard_importance_sampling_interval(records, metric="c_failure")
+    assert ordinary["estimate"] == pytest.approx(0.1)
+    assert ordinary["information"] == "insufficient"
+    assert ordinary["lower_bound"] is None and ordinary["interval_width"] is None
+    report = evaluate_standard_importance_sampling_request(
+        records, StatisticalRequest(method="ordinary_importance_sampling", metric="c_failure", target_width=0.01))
+    assert report.interval is None and not report.sufficient and report.next_action == "collect_more_samples"
+
+    mixed = records + [_record("case-2", 0, log_weight=log(0.99 / 0.9))]
+    assert calculate_standard_importance_sampling_interval(mixed, metric="c_failure")["lower_bound"] is not None
+
+
+def test_self_normalized_estimate_stays_in_the_unit_interval() -> None:
+    import random
+
+    rng = random.Random(1)
+    for trial in range(2000):
+        count = rng.randint(1, 200)
+        records = [
+            _record(f"case-{index}", 1 if trial % 2 else rng.choice([0, 1]), log_weight=rng.gauss(0.0, 5.0))
+            for index in range(count)
+        ]
+        result = calculate_importance_sampling_interval(records, metric="c_failure")
+        if result["estimate"] is not None:
+            assert 0.0 <= result["estimate"] <= 1.0
+            if trial % 2:
+                assert result["estimate"] == 1.0

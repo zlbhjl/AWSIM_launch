@@ -55,6 +55,8 @@ class ContainerProcessManager:
         self.infra_processes: list[ManagedRuntimeProcess] = []
         self.resident_processes: list[ManagedRuntimeProcess] = []
         self.client_process: ManagedRuntimeProcess | None = None
+        # Processes that live for one case only (for example the GPU recorder).
+        self.case_recorders: list[ManagedRuntimeProcess] = []
         self._log_handles: list[IO[str] | IO[bytes]] = []
 
     def build_command(
@@ -244,6 +246,36 @@ class ContainerProcessManager:
         )
         return self.client_process
 
+    def start_case_recorder(
+        self,
+        command: list[str],
+        *,
+        name: str,
+        work_dir: str | Path,
+        env: Mapping[str, str] | None = None,
+    ) -> ManagedRuntimeProcess:
+        """Start a process that records something during one case (through the supervisor when there is one)."""
+        resolved_work_dir = Path(work_dir).expanduser().resolve()
+        if self.supervisor_client is not None:
+            process = self.supervisor_client.spawn(
+                list(command), cwd=resolved_work_dir,
+                env=dict(env) if env is not None else os.environ.copy(), name=name, log_path=None,
+            )
+        else:
+            process = self.popen_factory(
+                list(command), cwd=resolved_work_dir, env=dict(env) if env is not None else None,
+                preexec_fn=self.process_group_factory, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            )
+        recorder = ManagedRuntimeProcess(name=name, process=process, resident=False)
+        self.case_recorders.append(recorder)
+        return recorder
+
+    def stop_case_recorders(self) -> None:
+        if not self.case_recorders:
+            return
+        self._cleanup_processes(self.case_recorders, grace_period_sec=1.0)
+        self.case_recorders = []
+
     def stop_client(self) -> None:
         if self.client_process is None:
             return
@@ -267,6 +299,7 @@ class ContainerProcessManager:
         self._force_cleanup_os()
 
     def shutdown_all(self) -> None:
+        self.stop_case_recorders()
         self.stop_client()
         processes = self.infra_processes + self.resident_processes
         self._cleanup_processes(processes, grace_period_sec=3.0)

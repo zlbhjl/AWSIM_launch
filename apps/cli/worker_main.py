@@ -313,6 +313,23 @@ def build_parser() -> argparse.ArgumentParser:
         help="Run AWSIM simulation mode with Xvfb-based headless display setup.",
     )
     parser.add_argument(
+        "--record-gpu",
+        action="store_true",
+        help=(
+            "AWSIM: record the GPU state (utilization, temperature, clocks, power, memory, throttle reasons) "
+            "every 0.5 s during each case to <trace>_gpu.csv next to the trace."
+        ),
+    )
+    parser.add_argument(
+        "--record-system",
+        action="store_true",
+        help=(
+            "AWSIM: record the SSD holding the traces (temperature, read/write MB/s, busy share, wait per "
+            "request, requests in flight, free space) and the CPU (temperature, busy share, load, free memory) "
+            "every 0.5 s during each case to <trace>_sys.csv next to the trace (runtime/container/system_recorder.py)."
+        ),
+    )
+    parser.add_argument(
         "--fresh-infra-per-sample",
         action="store_true",
         help=(

@@ -1,0 +1,65 @@
+{
+  "reps": 2000,
+  "seed_base": 20270101,
+  "scenarios": [
+    {
+      "scenario": "is_final_ou_a_4sd_upper_q3_n10000",
+      "engine": "importance_fixed",
+      "mode": "importance_probability",
+      "description": "Fixed final plan ou_a_4sd_upper_q3.yaml (pilot-tuned Q), n=10000 ordinary + 10000 importance paths",
+      "reps": 2000,
+      "correct_rate": 0.6235,
+      "correct_rate_ci95": [
+        0.6018472948942981,
+        0.644789970720111
+      ],
+      "nominal": 0.95,
+      "below_nominal": true,
+      "mean_sample_count": 10000.0,
+      "truth": 3.167124183311986e-05,
+      "intervals": {
+        "mc_wilson": {
+          "coverage": 0.956,
+          "coverage_ci95": [
+            0.9460695383023412,
+            0.964563755353241
+          ],
+          "below_nominal": false,
+          "missing_rate": 0.0,
+          "mean_width": 0.00043381460564556867
+        },
+        "is_normal": {
+          "coverage": 0.6235,
+          "coverage_ci95": [
+            0.6018472948942981,
+            0.644789970720111
+          ],
+          "below_nominal": true,
+          "missing_rate": 0.0,
+          "mean_width": 1.5961819985601776e-05
+        }
+      },
+      "estimators": {
+        "mc": {
+          "mean": 3.145000000000025e-05,
+          "bias": -2.2124183311984346e-07,
+          "std": 5.654640791530527e-05,
+          "rmse": 5.653270246457915e-05,
+          "relative_rmse": 1.78498534293217,
+          "no_event_rate": 0.7335,
+          "missing_rate": 0.0
+        },
+        "is": {
+          "mean": 3.0324706856488682e-05,
+          "bias": -1.3465349766311846e-06,
+          "std": 9.676471138474678e-06,
+          "rmse": 9.767314528066444e-06,
+          "relative_rmse": 0.30839695454733884,
+          "no_event_rate": 0.0,
+          "missing_rate": 0.0
+        }
+      },
+      "mean_seconds_per_path": 0.002415844784930406
+    }
+  ]
+}

@@ -70,11 +70,14 @@ def normalize_cli_args(args: argparse.Namespace, raw_argv: Sequence[str], *, rol
         case_definition = load_case_definition(case_kind=args.case_kind, module_name=args.config_module)
         if not explicit_scenario_type:
             args.scenario_type = str(case_definition.get("scenario_type", args.case_kind))
+    no_focus_points = bool(getattr(args, "no_focus_points", False))
+    if no_focus_points and explicit_focus_points:
+        raise ValueError("--no-focus-points and --focus_points cannot be used together")
     args.focus_points = resolve_focus_points(
         case_kind=args.case_kind,
         config_module=args.config_module,
         raw_focus_points=args.focus_points if explicit_focus_points else None,
-        allow_config_default=args.mode == "focus",
+        allow_config_default=args.mode == "focus" and not no_focus_points,
     )
     if role == "orchestrator" and explicit_dkw_bounds and args.dkw_bounds:
         try:

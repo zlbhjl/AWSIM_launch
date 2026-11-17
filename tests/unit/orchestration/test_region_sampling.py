@@ -812,3 +812,134 @@ def test_at_most_max_samples_are_issued_and_a_lost_sample_is_waited_for() -> Non
     assert strategy.next_test_case() is None and not strategy.waiting_for_result
     assert service.seen[-1] == [1, 2, 3, 4, 5, 6]
     assert strategy.latest_final_report.reason == "Binomial CI reached max_samples=6"
+
+
+def test_region_sampler_draws_depend_on_the_seed_only() -> None:
+    # Two statistical runs with different seeds draw different inputs; the same seed repeats them.
+    from orchestration.region_sampling import RegionSampler
+
+    ranges = {"dx0": (10.0, 25.0), "ego_speed": (30.0, 40.0), "npc_speed": (10.0, 25.0)}
+
+    def draws(seed: int) -> list[dict[str, float]]:
+        sampler = RegionSampler(ranges=ranges, seed=seed, region="custom", region_policy=None)
+        return [sampler.point(draw) for draw in range(1, 51)]
+
+    assert draws(20261101) == draws(20261101)
+    first, second = draws(20261101), draws(20261401)
+    assert all(a != b for a, b in zip(first, second))
+
+
+# --- DKW rules replace the samples that give no value (E1 of the paper plan, 2026-11-08) ---
+
+def _composed(repo, rule, *, max_samples, max_attempts=3, **kwargs):
+    from orchestration.region_sampling import ComposedRegionSamplingStrategy
+
+    strategy = ComposedRegionSamplingStrategy(
+        stopping_rule=rule, stopping_metric=rule.metric, scenario_name="uturn", config=DKW_CONFIG, target="awsim",
+        run_mode="dkw_fixed" if rule.spec.method == "dkw" else "binomial_ci", dataset_repository=repo,
+        region_vocabulary=AWSIM_REGION_VOCABULARY, max_samples=max_samples, statistical_history_repository=_Repositories(),
+        **kwargs,
+    )
+    strategy.max_attempts = max_attempts
+    return strategy
+
+
+def _issue_all(strategy):
+    issued = []
+    while (case := strategy.next_test_case()) is not None:
+        issued.append(case)
+    return issued
+
+
+def _result(repo, case, status="success", **values):
+    row = {**case.input, "status": status, "reason": case.reason, "loop_num": len(repo.rows) + 1}
+    margin = case.input["dx0"] - 0.35 * case.input["ego_speed"] + 0.2 * case.input["npc_speed"]
+    row.update({"min_ttc": max(0.0, 0.25 * margin + 1.5), "c_collision": 0} if status == "success"
+               else {"min_ttc": None, "c_collision": -1})
+    row.update(values)
+    repo.rows.append(row)
+
+
+def _dkw_fixed(n):
+    from evaluation.stopping_rules import DKWFixedStrict
+
+    return DKWFixedStrict(metric="min_ttc", sample_size=n, lower_support=0.0)
+
+
+def test_dkw_replaces_a_sample_whose_every_attempt_failed_and_builds_the_band_on_n_values() -> None:
+    repo = Repo()
+    strategy = _composed(repo, _dkw_fixed(6), max_samples=6)
+    issued = _issue_all(strategy)
+    assert [case.input["sample_index"] for case in issued] == [1, 2, 3, 4, 5, 6]
+
+    for case in issued[:2] + issued[3:]:
+        _result(repo, case)
+    for _ in range(3):  # sample 3 fails on every attempt
+        _result(repo, issued[2], status="timeout")
+
+    extra = strategy.next_test_case()
+    assert extra is not None and extra.input["sample_index"] == 7 and extra.input["sampling_draw_index"] == 6
+    assert strategy.next_test_case() is None and strategy.waiting_for_result  # one replacement only
+
+    _result(repo, extra)
+    assert strategy.next_test_case() is None and not strategy.waiting_for_result
+    report = strategy.latest_statistical_report
+    assert report.next_action == "stop" and report.sample_count == 6
+    payload = strategy.statistical_report_payload()
+    assert payload["value_replacement"] == {"issued_samples": 7, "values": 6, "replaced_samples": 1,
+                                            "max_issued_samples": 7}
+    assert payload["sample"]["unresolved_sample_indexes"] == [3]
+
+
+def test_dkw_waits_for_a_retry_instead_of_replacing_the_sample() -> None:
+    repo = Repo()
+    strategy = _composed(repo, _dkw_fixed(4), max_samples=4)
+    issued = _issue_all(strategy)
+    for case in issued[:3]:
+        _result(repo, case)
+    _result(repo, issued[3], status="timeout")  # attempt 1 of 3: the queue retries it
+
+    assert all(strategy.next_test_case() is None for _ in range(20)) and strategy.waiting_for_result
+    _result(repo, issued[3])
+    assert strategy.next_test_case() is None and strategy.latest_statistical_report.sample_count == 4
+
+
+def test_dkw_replacement_stops_at_max_issued_samples() -> None:
+    repo = Repo()
+    strategy = _composed(repo, _dkw_fixed(4), max_samples=4, max_issued_samples=5)
+    issued = _issue_all(strategy)
+    for case in issued[:2]:
+        _result(repo, case)
+    for case in issued[2:]:
+        for _ in range(3):
+            _result(repo, case, status="analysis_error")
+
+    extra = strategy.next_test_case()
+    assert extra.input["sample_index"] == 5
+    assert strategy.next_test_case() is None
+    _result(repo, extra)
+    assert strategy.next_test_case() is None and not strategy.waiting_for_result
+    assert strategy.stop_reason == ("Statistical sampling reached max_issued_samples=5 with 3 of the "
+                                    "max_samples=4 values the rule needs")
+
+
+def test_the_default_issue_ceiling_is_ten_percent_above_max_samples() -> None:
+    assert _composed(Repo(), _dkw_fixed(5985), max_samples=5985).max_issued_samples == 6584
+    with pytest.raises(ValueError, match="at least max_samples"):
+        _composed(Repo(), _dkw_fixed(10), max_samples=10, max_issued_samples=9)
+
+
+def test_binomial_rule_keeps_the_cap_of_max_samples_issued() -> None:
+    from evaluation.stopping_rules import BinomialFixedStrict
+
+    repo = Repo()
+    strategy = _composed(repo, BinomialFixedStrict(metric="c_collision", sample_size=4), max_samples=4)
+    issued = _issue_all(strategy)
+    for case in issued[:3]:
+        _result(repo, case)
+    for _ in range(3):
+        _result(repo, issued[3], status="timeout")
+
+    assert strategy.next_test_case() is None
+    assert strategy.stop_reason == "Statistical sampling reached max_samples=4"
+    assert "value_replacement" not in strategy.statistical_report_payload()

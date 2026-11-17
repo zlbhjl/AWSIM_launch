@@ -637,3 +637,25 @@ def test_cluster_manager_cleans_up_ray_when_head_start_times_out() -> None:
         ["ray", "stop", "--force"],
         ["ray", "stop", "--force"],
     ]
+
+
+def test_workers_get_the_gpu_recording_and_fresh_infra_flags() -> None:
+    # Paper plan E3: --record-gpu (P7) and --fresh-infra-per-sample reach every worker.
+    from runtime.cluster.cluster_manager import ClusterLaunchConfig, ClusterManager
+
+    node = {"machine": "21号機", "ip": "192.0.2.21", "user": "passd",
+            "container": {"name": "sim_worker_21", "ros_domain_id": 21, "password": "dummy-password", "user": "passd",
+                          "workspace": "/home/passd", "image": "node-default:latest"}}
+    manager = ClusterManager(nodes={"master": node}, master_ip="192.0.2.21")
+    command = manager._build_worker_launch_command(
+        node=node,
+        config=ClusterLaunchConfig(case_kind="uturn", run_mode="replay", output_path="/tmp/records.jsonl",
+                                   queue_actor_name="TaskQueueActor", container_profile="autoware171",
+                                   sync_aw_runtime_monitor=False, record_gpu=True, record_system=True,
+                                   fresh_infra_per_sample=True),
+        head_address="192.0.2.21:6379",
+    )
+
+    assert "--record-gpu" in command
+    assert "--record-system" in command
+    assert "--fresh-infra-per-sample" in command

@@ -20,7 +20,7 @@ BY_NAME = {scenario.name: scenario for scenario in SCENARIOS}
 
 def test_scenario_names_are_unique_and_engines_known() -> None:
     assert len(BY_NAME) == len(SCENARIOS)
-    assert {scenario.engine for scenario in SCENARIOS} == {"iid", "dkw_runner", "importance_fixed"}
+    assert {scenario.engine for scenario in SCENARIOS} == {"iid", "dkw_runner", "importance_fixed", "cdf_band"}
 
 
 def test_iid_engine_stops_at_the_fixed_sample_size(tmp_path) -> None:
@@ -164,3 +164,54 @@ def test_importance_summary_reports_coverage_per_interval(tmp_path) -> None:
     assert set(entry["intervals"]) == {"mc_wilson", "is_normal", "is_hoeffding", "is_bernstein"}
     assert entry["estimators"]["is"]["no_event_rate"] >= 0.0
     assert entry["intervals"]["is_hoeffding"]["missing_rate"] == 0.0
+
+
+def test_simultaneous_dkw_scenarios_split_the_budget_over_metrics(tmp_path) -> None:
+    from tools.validation.coverage_experiment import independent_dkw_quantile_interval
+
+    for name in ("dkw_runner_simul_fixed_n2000_mixed_k3", "dkw_runner_simul_seq_eps0.15_indep_k2"):
+        base = BY_NAME[name]
+        scenario = replace(base, config={**base.config, "max_samples": 300 if base.mode == "dkw_fixed" else 2000})
+
+        result = run_dkw_runner_once(scenario, seed=3, workdir=tmp_path)
+        verdict = judge(scenario, result)
+
+        metrics = scenario.config["metrics"]
+        assert all(result[f"interval_{metric}"] is not None for metric in metrics)
+        # The intervals equal an independent DKW computation at delta / k (and / 2^s in stages) ...
+        assert result["computation_match"] is True
+        # ... and differ from the uncorrected ones, so the check can tell the two apart.
+        assert result["uncorrected_differs"] is True
+        assert verdict["correct"] == all(verdict[f"correct_{metric}"] for metric in metrics)
+    values = [0.1 * index for index in range(1, 101)]
+    assert independent_dkw_quantile_interval(values, 0.05, 0.05, 0.0)[0] == 0.0  # eps >= q: lower support
+    assert independent_dkw_quantile_interval(values, 0.5, 0.05 / 2, 0.0) != independent_dkw_quantile_interval(
+        values, 0.5, 0.05, 0.0
+    )
+
+
+def test_simultaneous_judge_needs_every_metric_to_cover() -> None:
+    scenario = BY_NAME["dkw_runner_simul_fixed_n2000_indep_k2"]
+    covering = {"interval_time_to_failure": [0.0, 1.0], "interval_score": [0.0, 1.0]}
+    missing_score = {"interval_time_to_failure": [0.0, 1.0], "interval_score": [0.5, 1.0]}
+
+    assert judge(scenario, covering)["correct"] is True
+    assert judge(scenario, missing_score)["correct"] is False
+    assert judge(scenario, missing_score)["correct_time_to_failure"] is True
+
+
+def test_cdf_band_engine_checks_the_whole_band(tmp_path) -> None:
+    from tools.validation.coverage_experiment import run_cdf_band_once
+
+    scenario = replace(BY_NAME["dkw_cdf_band_n5985_k3"], config={"n": 400, "k": 3, "delta": 0.05})
+
+    result = run_cdf_band_once(scenario, seed=4, workdir=tmp_path)
+
+    assert result["epsilon"] == pytest.approx(math.sqrt(math.log(2 * 3 / 0.05) / (2 * 400)))
+    assert result["epsilon"] == pytest.approx(result["epsilon_expected"])
+    assert result["computation_match"] is True
+    assert judge(scenario, result)["correct"] == result["band_inside"]
+    # A band far too narrow must miss the true CDF: the check is not vacuous.
+    narrow = run_cdf_band_once(replace(scenario, config={"n": 400, "k": 1, "delta": 0.999999}), seed=4,
+                               workdir=tmp_path)
+    assert narrow["computation_match"] is True

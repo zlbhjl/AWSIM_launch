@@ -660,3 +660,85 @@ def test_awsim_backend_refresh_infra_delegates_to_non_resident_refresh(
 
     assert process_manager.refresh_non_resident_infra_calls == 1
     assert process_manager.shutdown_all_calls == 1
+
+
+class GPURecordingProcessManager(FakeProcessManager):
+    def __init__(self, trace_path: Path) -> None:
+        super().__init__(trace_path)
+        self.recorder_calls: list[dict[str, object]] = []
+        self.stop_case_recorders_calls = 0
+
+    def start_case_recorder(self, command, *, name, work_dir, env=None):
+        self.recorder_calls.append({"command": list(command), "name": name})
+        flag = "-f" if "-f" in command else "--output"
+        output = Path(command[command.index(flag) + 1])
+        output.write_text("timestamp, utilization.gpu [%]\n2026/11/06 17:00:00.000, 40\n", encoding="utf-8")
+
+    def stop_case_recorders(self) -> None:
+        self.stop_case_recorders_calls += 1
+
+
+def _gpu_backend(tmp_path: Path, process_manager, *, record_gpu: bool, record_system: bool = False) -> AWSIMBackend:
+    return AWSIMBackend(
+        config=AWSIMBackendConfig(
+            runtime_profile=build_runtime_profile(
+                case_kind="uturn", source_setup_script=None, headless=True, launch_dir=tmp_path,
+            ),
+            output_dir=tmp_path, timeout_sec=0.1, poll_interval_sec=0.0, settle_time_sec=0.0,
+            manage_infra=True, infra_home_dir=tmp_path, record_gpu=record_gpu, record_system=record_system,
+        ),
+        process_manager=process_manager,
+    )
+
+
+def _gpu_case() -> TestCase:
+    return TestCase(case_id="gpu_1", target="awsim", case_kind="uturn",
+                    input={"dx0": 15.0, "ego_speed": 35.0, "npc_speed": 14.0}, meta={"global_loop_num": 5})
+
+
+def test_the_gpu_recording_of_a_case_is_kept_with_its_trace(tmp_path: Path) -> None:
+    # Paper plan E3 (P7): runs of the same input that were dangerous or safe are compared on the GPU state.
+    process_manager = GPURecordingProcessManager(tmp_path / "uturn_test_sim5.json")
+
+    result = _gpu_backend(tmp_path, process_manager, record_gpu=True).run(_gpu_case())
+
+    assert result.status is RunStatus.SUCCESS
+    assert [call["name"] for call in process_manager.recorder_calls] == ["GPU Recorder"]
+    command = process_manager.recorder_calls[0]["command"]
+    assert command[0] == "nvidia-smi" and "--loop-ms=500" in command
+    assert "clocks_throttle_reasons.active" in next(part for part in command if part.startswith("--query-gpu="))
+    assert result.evidence["gpu_csv"].endswith("uturn_eval_sim5_gpu.csv")
+    assert Path(result.evidence["gpu_csv"]).exists()
+    assert process_manager.stop_case_recorders_calls == 1
+
+
+def test_the_ssd_and_cpu_recording_is_its_own_option(tmp_path: Path) -> None:
+    process_manager = GPURecordingProcessManager(tmp_path / "uturn_test_sim5.json")
+
+    result = _gpu_backend(tmp_path, process_manager, record_gpu=False, record_system=True).run(_gpu_case())
+
+    assert [call["name"] for call in process_manager.recorder_calls] == ["System Recorder"]
+    assert "gpu_csv" not in result.evidence
+    command = process_manager.recorder_calls[0]["command"]
+    assert command[1].endswith("runtime/container/system_recorder.py") and Path(command[1]).exists()
+    assert command[command.index("--interval-ms") + 1] == "500"
+    assert result.evidence["sys_csv"].endswith("uturn_eval_sim5_sys.csv")
+    assert Path(result.evidence["sys_csv"]).exists()
+
+
+def test_no_gpu_recording_unless_asked(tmp_path: Path) -> None:
+    process_manager = GPURecordingProcessManager(tmp_path / "uturn_test_sim5.json")
+
+    result = _gpu_backend(tmp_path, process_manager, record_gpu=False).run(_gpu_case())
+
+    assert process_manager.recorder_calls == []
+    assert "gpu_csv" not in result.evidence and "sys_csv" not in result.evidence
+
+
+def test_both_recordings_run_together_when_both_are_asked(tmp_path: Path) -> None:
+    process_manager = GPURecordingProcessManager(tmp_path / "uturn_test_sim5.json")
+
+    result = _gpu_backend(tmp_path, process_manager, record_gpu=True, record_system=True).run(_gpu_case())
+
+    assert [call["name"] for call in process_manager.recorder_calls] == ["GPU Recorder", "System Recorder"]
+    assert {"gpu_csv", "sys_csv"} <= set(result.evidence)

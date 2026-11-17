@@ -1,0 +1,172 @@
+{
+  "reps": 2000,
+  "seed_base": 20261018,
+  "scenarios": [
+    {
+      "scenario": "dkw_runner_simul_fixed_n2000_indep_k2",
+      "engine": "dkw_runner",
+      "mode": "dkw_fixed",
+      "description": "DKWModeRunner --mode dkw_fixed --dkw-simultaneous, metrics time_to_failure+score (indep_k2); one evaluation at n=2000; correct = every interval contains its true 5% quantile",
+      "reps": 2000,
+      "correct_rate": 1.0,
+      "correct_rate_ci95": [
+        0.998157260206594,
+        1.0
+      ],
+      "nominal": 0.95,
+      "below_nominal": false,
+      "mean_sample_count": 2000.0,
+      "truth": 0.051293294387550536,
+      "metrics": [
+        "time_to_failure",
+        "score"
+      ],
+      "per_metric_coverage": {
+        "time_to_failure": 1.0,
+        "score": 1.0
+      },
+      "computation_match_rate": 1.0,
+      "uncorrected_differs_rate": 1.0,
+      "mean_used_samples": 2000.0
+    },
+    {
+      "scenario": "dkw_runner_simul_fixed_n2000_dep_k2",
+      "engine": "dkw_runner",
+      "mode": "dkw_fixed",
+      "description": "DKWModeRunner --mode dkw_fixed --dkw-simultaneous, metrics time_to_failure+time_to_failure_squared (dep_k2); one evaluation at n=2000; correct = every interval contains its true 5% quantile",
+      "reps": 2000,
+      "correct_rate": 1.0,
+      "correct_rate_ci95": [
+        0.998157260206594,
+        1.0
+      ],
+      "nominal": 0.95,
+      "below_nominal": false,
+      "mean_sample_count": 2000.0,
+      "truth": 0.051293294387550536,
+      "metrics": [
+        "time_to_failure",
+        "time_to_failure_squared"
+      ],
+      "per_metric_coverage": {
+        "time_to_failure": 1.0,
+        "time_to_failure_squared": 1.0
+      },
+      "computation_match_rate": 1.0,
+      "uncorrected_differs_rate": 1.0,
+      "mean_used_samples": 2000.0
+    },
+    {
+      "scenario": "dkw_runner_simul_fixed_n2000_mixed_k3",
+      "engine": "dkw_runner",
+      "mode": "dkw_fixed",
+      "description": "DKWModeRunner --mode dkw_fixed --dkw-simultaneous, metrics time_to_failure+score+time_to_failure_squared (mixed_k3); one evaluation at n=2000; correct = every interval contains its true 5% quantile",
+      "reps": 2000,
+      "correct_rate": 1.0,
+      "correct_rate_ci95": [
+        0.998157260206594,
+        1.0
+      ],
+      "nominal": 0.95,
+      "below_nominal": false,
+      "mean_sample_count": 2000.0,
+      "truth": 0.051293294387550536,
+      "metrics": [
+        "time_to_failure",
+        "score",
+        "time_to_failure_squared"
+      ],
+      "per_metric_coverage": {
+        "time_to_failure": 1.0,
+        "score": 1.0,
+        "time_to_failure_squared": 1.0
+      },
+      "computation_match_rate": 1.0,
+      "uncorrected_differs_rate": 1.0,
+      "mean_used_samples": 2000.0
+    },
+    {
+      "scenario": "dkw_runner_simul_seq_eps0.15_indep_k2",
+      "engine": "dkw_runner",
+      "mode": "dkw",
+      "description": "DKWModeRunner --mode dkw --dkw-simultaneous, metrics time_to_failure+score (indep_k2); stages n=50 s^2, budget delta/(2^s k), stop at width 0.15; correct = every interval contains its true 5% quantile",
+      "reps": 2000,
+      "correct_rate": 1.0,
+      "correct_rate_ci95": [
+        0.998157260206594,
+        1.0
+      ],
+      "nominal": 0.95,
+      "below_nominal": false,
+      "mean_sample_count": 578.425,
+      "truth": 0.051293294387550536,
+      "metrics": [
+        "time_to_failure",
+        "score"
+      ],
+      "per_metric_coverage": {
+        "time_to_failure": 1.0,
+        "score": 1.0
+      },
+      "computation_match_rate": 1.0,
+      "uncorrected_differs_rate": 1.0,
+      "mean_used_samples": 578.425
+    },
+    {
+      "scenario": "dkw_runner_simul_seq_eps0.15_dep_k2",
+      "engine": "dkw_runner",
+      "mode": "dkw",
+      "description": "DKWModeRunner --mode dkw --dkw-simultaneous, metrics time_to_failure+time_to_failure_squared (dep_k2); stages n=50 s^2, budget delta/(2^s k), stop at width 0.15; correct = every interval contains its true 5% quantile",
+      "reps": 2000,
+      "correct_rate": 1.0,
+      "correct_rate_ci95": [
+        0.998157260206594,
+        1.0
+      ],
+      "nominal": 0.95,
+      "below_nominal": false,
+      "mean_sample_count": 575.975,
+      "truth": 0.051293294387550536,
+      "metrics": [
+        "time_to_failure",
+        "time_to_failure_squared"
+      ],
+      "per_metric_coverage": {
+        "time_to_failure": 1.0,
+        "time_to_failure_squared": 1.0
+      },
+      "computation_match_rate": 1.0,
+      "uncorrected_differs_rate": 1.0,
+      "mean_used_samples": 575.975
+    },
+    {
+      "scenario": "dkw_runner_simul_seq_eps0.15_mixed_k3",
+      "engine": "dkw_runner",
+      "mode": "dkw",
+      "description": "DKWModeRunner --mode dkw --dkw-simultaneous, metrics time_to_failure+score+time_to_failure_squared (mixed_k3); stages n=50 s^2, budget delta/(2^s k), stop at width 0.15; correct = every interval contains its true 5% quantile",
+      "reps": 2000,
+      "correct_rate": 1.0,
+      "correct_rate_ci95": [
+        0.998157260206594,
+        1.0
+      ],
+      "nominal": 0.95,
+      "below_nominal": false,
+      "mean_sample_count": 600.75,
+      "truth": 0.051293294387550536,
+      "metrics": [
+        "time_to_failure",
+        "score",
+        "time_to_failure_squared"
+      ],
+      "per_metric_coverage": {
+        "time_to_failure": 1.0,
+        "score": 1.0,
+        "time_to_failure_squared": 1.0
+      },
+      "computation_match_rate": 1.0,
+      "uncorrected_differs_rate": 1.0,
+      "mean_used_samples": 600.75
+    }
+  ]
+}

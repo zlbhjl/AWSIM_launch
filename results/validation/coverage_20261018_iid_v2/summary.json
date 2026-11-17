@@ -1,0 +1,168 @@
+{
+  "reps": 2000,
+  "seed_base": 20261018,
+  "scenarios": [
+    {
+      "scenario": "binomial_wilson_fixed_n100_p0.05",
+      "engine": "iid",
+      "mode": "binomial_ci",
+      "description": "Wilson, one evaluation at n=100, p=0.05",
+      "reps": 2000,
+      "correct_rate": 0.974,
+      "correct_rate_ci95": [
+        0.9660429652783932,
+        0.980522382754803
+      ],
+      "nominal": 0.95,
+      "below_nominal": false,
+      "mean_sample_count": 100.0,
+      "truth": 0.05
+    },
+    {
+      "scenario": "binomial_cp_fixed_n100_p0.05",
+      "engine": "iid",
+      "mode": "binomial_ci",
+      "description": "Clopper-Pearson, one evaluation at n=100, p=0.05",
+      "reps": 2000,
+      "correct_rate": 0.987,
+      "correct_rate_ci95": [
+        0.9810096506617758,
+        0.9914908696084256
+      ],
+      "nominal": 0.95,
+      "below_nominal": false,
+      "mean_sample_count": 100.0,
+      "truth": 0.05
+    },
+    {
+      "scenario": "binomial_wilson_seq_w0.05_p0.05",
+      "engine": "iid",
+      "mode": "binomial_ci",
+      "description": "Wilson, re-evaluated after every sample, stop at width 0.05, p=0.05",
+      "reps": 2000,
+      "correct_rate": 0.9495,
+      "correct_rate_ci95": [
+        0.9389741333719944,
+        0.9586815775186653
+      ],
+      "nominal": 0.95,
+      "below_nominal": false,
+      "mean_sample_count": 282.5905,
+      "truth": 0.05
+    },
+    {
+      "scenario": "binomial_cp_seq_w0.05_p0.05",
+      "engine": "iid",
+      "mode": "binomial_ci",
+      "description": "Clopper-Pearson, re-evaluated after every sample, stop at width 0.05, p=0.05",
+      "reps": 2000,
+      "correct_rate": 0.955,
+      "correct_rate_ci95": [
+        0.9449747471525491,
+        0.9636620426887381
+      ],
+      "nominal": 0.95,
+      "below_nominal": false,
+      "mean_sample_count": 311.225,
+      "truth": 0.05
+    },
+    {
+      "scenario": "binomial_cp_anytime_seq_w0.05_p0.05",
+      "engine": "iid",
+      "mode": "binomial_ci",
+      "description": "Clopper-Pearson with --binomial-anytime-valid, stop at width 0.05, p=0.05",
+      "reps": 2000,
+      "correct_rate": 1.0,
+      "correct_rate_ci95": [
+        0.998157260206594,
+        1.0
+      ],
+      "nominal": 0.95,
+      "below_nominal": false,
+      "mean_sample_count": 1825.814,
+      "truth": 0.05
+    },
+    {
+      "scenario": "binomial_wilson_seq_w0.1_p0.2",
+      "engine": "iid",
+      "mode": "binomial_ci",
+      "description": "Wilson, re-evaluated after every sample, stop at width 0.1, p=0.2",
+      "reps": 2000,
+      "correct_rate": 0.953,
+      "correct_rate_ci95": [
+        0.942788768038537,
+        0.9618549593358195
+      ],
+      "nominal": 0.95,
+      "below_nominal": false,
+      "mean_sample_count": 241.666,
+      "truth": 0.2
+    },
+    {
+      "scenario": "binomial_cp_seq_w0.1_p0.2",
+      "engine": "iid",
+      "mode": "binomial_ci",
+      "description": "Clopper-Pearson, re-evaluated after every sample, stop at width 0.1, p=0.2",
+      "reps": 2000,
+      "correct_rate": 0.961,
+      "correct_rate_ci95": [
+        0.9515631532360621,
+        0.969052340321924
+      ],
+      "nominal": 0.95,
+      "below_nominal": false,
+      "mean_sample_count": 261.5235,
+      "truth": 0.2
+    },
+    {
+      "scenario": "sprt_true_p0",
+      "engine": "iid",
+      "mode": "sprt",
+      "description": "SPRT H0: p=0.1 vs H1: p=0.05, alpha=beta=0.05, true p=0.1 (error = accepting H1)",
+      "reps": 2000,
+      "correct_rate": 0.9495,
+      "correct_rate_ci95": [
+        0.9389741333719944,
+        0.9586815775186653
+      ],
+      "nominal": 0.95,
+      "below_nominal": false,
+      "mean_sample_count": 145.124,
+      "truth": 0.1,
+      "undecided_rate": 0.0
+    },
+    {
+      "scenario": "sprt_true_p1",
+      "engine": "iid",
+      "mode": "sprt",
+      "description": "SPRT H0: p=0.1 vs H1: p=0.05, alpha=beta=0.05, true p=0.05 (error = accepting H0)",
+      "reps": 2000,
+      "correct_rate": 0.9665,
+      "correct_rate_ci95": [
+        0.9576495537669191,
+        0.9739455789324679
+      ],
+      "nominal": 0.95,
+      "below_nominal": false,
+      "mean_sample_count": 163.1,
+      "truth": 0.05,
+      "undecided_rate": 0.0
+    },
+    {
+      "scenario": "ebstop_beta25_eps0.1",
+      "engine": "iid",
+      "mode": "ebstop",
+      "description": "EBStop, relative error 0.1 for the mean of Beta(2,5); success = |estimate - mean| <= 0.1 * mean",
+      "reps": 2000,
+      "correct_rate": 1.0,
+      "correct_rate_ci95": [
+        0.998157260206594,
+        1.0
+      ],
+      "nominal": 0.95,
+      "below_nominal": false,
+      "mean_sample_count": 3416.5325,
+      "truth": 0.2857142857142857
+    }
+  ]
+}

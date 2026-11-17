@@ -1,0 +1,118 @@
+{
+  "reps": 2000,
+  "seed_base": 20261018,
+  "scenarios": [
+    {
+      "scenario": "dkw_iid_seq_eps0.15",
+      "engine": "iid",
+      "mode": "dkw",
+      "description": "IID path (dynamics/bernoulli) --mode dkw: one evaluation per stage (n=50 s^2, budget delta/2^s), stop at width 0.15; 5% quantile of Exponential(1)",
+      "reps": 2000,
+      "correct_rate": 1.0,
+      "correct_rate_ci95": [
+        0.998157260206594,
+        1.0
+      ],
+      "nominal": 0.95,
+      "below_nominal": false,
+      "mean_sample_count": 508.325,
+      "truth": 0.051293294387550536
+    },
+    {
+      "scenario": "dkw_iid_fixed_n500",
+      "engine": "iid",
+      "mode": "dkw_fixed",
+      "description": "IID path (dynamics/bernoulli) --mode dkw_fixed: one evaluation at n=500; 5% quantile of Exponential(1)",
+      "reps": 2000,
+      "correct_rate": 1.0,
+      "correct_rate_ci95": [
+        0.998157260206594,
+        1.0
+      ],
+      "nominal": 0.95,
+      "below_nominal": false,
+      "mean_sample_count": 500.0,
+      "truth": 0.051293294387550536
+    },
+    {
+      "scenario": "dkw_runner_fixed_n500",
+      "engine": "dkw_runner",
+      "mode": "dkw_fixed",
+      "description": "DKWModeRunner --mode dkw_fixed (AWSIM/PRISM): one evaluation at n=500; 5% quantile of Exponential(1)",
+      "reps": 2000,
+      "correct_rate": 1.0,
+      "correct_rate_ci95": [
+        0.998157260206594,
+        1.0
+      ],
+      "nominal": 0.95,
+      "below_nominal": false,
+      "mean_sample_count": 500.0,
+      "truth": 0.051293294387550536
+    },
+    {
+      "scenario": "dkw_runner_seq_eps0.15",
+      "engine": "dkw_runner",
+      "mode": "dkw",
+      "description": "DKWModeRunner --mode dkw (AWSIM/PRISM): one evaluation per stage (n=50 s^2, budget delta/2^s), stop at width 0.15",
+      "reps": 2000,
+      "correct_rate": 1.0,
+      "correct_rate_ci95": [
+        0.998157260206594,
+        1.0
+      ],
+      "nominal": 0.95,
+      "below_nominal": false,
+      "mean_sample_count": 510.75,
+      "truth": 0.051293294387550536
+    },
+    {
+      "scenario": "dkw_runner_seq_kde_explore300",
+      "engine": "dkw_runner",
+      "mode": "dkw",
+      "description": "DKWModeRunner --mode dkw without --dkw-pure-smc: 300 biased exploration rows reused with KDE weights",
+      "reps": 2000,
+      "correct_rate": 0.117,
+      "correct_rate_ci95": [
+        0.10323256767471359,
+        0.1319009748112026
+      ],
+      "nominal": 0.95,
+      "below_nominal": true,
+      "mean_sample_count": 50.0,
+      "truth": 0.051293294387550536
+    },
+    {
+      "scenario": "dkw_runner_fixed_mixed_explore300",
+      "engine": "dkw_runner",
+      "mode": "dkw_fixed",
+      "description": "DKWModeRunner --mode dkw_fixed without --dkw-pure-smc: 300 biased exploration rows mixed in unweighted, n=500 new",
+      "reps": 2000,
+      "correct_rate": 0.05,
+      "correct_rate_ci95": [
+        0.04086426771825132,
+        0.06048172208315189
+      ],
+      "nominal": 0.95,
+      "below_nominal": true,
+      "mean_sample_count": 500.0,
+      "truth": 0.051293294387550536
+    },
+    {
+      "scenario": "dkw_runner_seq_pure_explore300",
+      "engine": "dkw_runner",
+      "mode": "dkw",
+      "description": "DKWModeRunner --mode dkw with --dkw-pure-smc: the same 300 exploration rows are present but ignored",
+      "reps": 2000,
+      "correct_rate": 1.0,
+      "correct_rate_ci95": [
+        0.998157260206594,
+        1.0
+      ],
+      "nominal": 0.95,
+      "below_nominal": false,
+      "mean_sample_count": 510.75,
+      "truth": 0.051293294387550536
+    }
+  ]
+}

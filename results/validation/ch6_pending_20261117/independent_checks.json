@@ -1,0 +1,570 @@
+{
+  "FT-1": {
+    "all_match": true,
+    "cases": {
+      "overlap": {
+        "dataset_path": {
+          "A": {
+            "sigma_pf": 0.2,
+            "expected_sigma_pf": 0.2,
+            "sigma_pe": 0.08,
+            "expected_sigma_pe": 0.08,
+            "match": true
+          },
+          "B": {
+            "sigma_pf": 0.3,
+            "expected_sigma_pf": 0.3,
+            "sigma_pe": 0.12,
+            "expected_sigma_pe": 0.12,
+            "match": true
+          },
+          "AND_AB": {
+            "sigma_pf": 0.16,
+            "expected_sigma_pf": 0.16,
+            "sigma_pe": 0.04,
+            "expected_sigma_pe": 0.04,
+            "match": true
+          },
+          "OR_AB": {
+            "sigma_pf": 0.34,
+            "expected_sigma_pf": 0.34,
+            "sigma_pe": 0.16,
+            "expected_sigma_pe": 0.16,
+            "match": true
+          },
+          "TOP": {
+            "sigma_pf": 0.34,
+            "expected_sigma_pf": 0.34,
+            "sigma_pe": 0.16,
+            "expected_sigma_pe": 0.16,
+            "match": true
+          }
+        },
+        "rate_only": {
+          "min": {
+            "A": {
+              "sigma_pe": 0.08000000000000002,
+              "expected": 0.08,
+              "true_rate_from_sets": 0.08,
+              "match": true,
+              "upper_bound_holds": true
+            },
+            "B": {
+              "sigma_pe": 0.12,
+              "expected": 0.12,
+              "true_rate_from_sets": 0.12,
+              "match": true,
+              "upper_bound_holds": true
+            },
+            "AND_AB": {
+              "sigma_pe": 0.08000000000000002,
+              "expected": 0.08,
+              "true_rate_from_sets": 0.04,
+              "match": true,
+              "upper_bound_holds": true
+            },
+            "OR_AB": {
+              "sigma_pe": 0.2,
+              "expected": 0.2,
+              "true_rate_from_sets": 0.16,
+              "match": true,
+              "upper_bound_holds": true
+            },
+            "TOP": {
+              "sigma_pe": 0.28,
+              "expected": 0.28,
+              "true_rate_from_sets": 0.16,
+              "match": true,
+              "upper_bound_holds": true
+            }
+          },
+          "product": {
+            "A": {
+              "sigma_pe": 0.08000000000000002,
+              "expected": 0.08,
+              "true_rate_from_sets": 0.08,
+              "match": true,
+              "upper_bound_holds": null
+            },
+            "B": {
+              "sigma_pe": 0.12,
+              "expected": 0.12,
+              "true_rate_from_sets": 0.12,
+              "match": true,
+              "upper_bound_holds": null
+            },
+            "AND_AB": {
+              "sigma_pe": 0.009600000000000001,
+              "expected": 0.0096,
+              "true_rate_from_sets": 0.04,
+              "match": true,
+              "upper_bound_holds": null
+            },
+            "OR_AB": {
+              "sigma_pe": 0.2,
+              "expected": 0.2,
+              "true_rate_from_sets": 0.16,
+              "match": true,
+              "upper_bound_holds": null
+            },
+            "TOP": {
+              "sigma_pe": 0.2096,
+              "expected": 0.2096,
+              "true_rate_from_sets": 0.16,
+              "match": true,
+              "upper_bound_holds": null
+            }
+          }
+        }
+      },
+      "disjoint": {
+        "dataset_path": {
+          "A": {
+            "sigma_pf": 0.2,
+            "expected_sigma_pf": 0.2,
+            "sigma_pe": 0.08,
+            "expected_sigma_pe": 0.08,
+            "match": true
+          },
+          "B": {
+            "sigma_pf": 0.3,
+            "expected_sigma_pf": 0.3,
+            "sigma_pe": 0.12,
+            "expected_sigma_pe": 0.12,
+            "match": true
+          },
+          "AND_AB": {
+            "sigma_pf": 0.0,
+            "expected_sigma_pf": 0.0,
+            "sigma_pe": 0.0,
+            "expected_sigma_pe": 0.0,
+            "match": true
+          },
+          "OR_AB": {
+            "sigma_pf": 0.5,
+            "expected_sigma_pf": 0.5,
+            "sigma_pe": 0.2,
+            "expected_sigma_pe": 0.2,
+            "match": true
+          },
+          "TOP": {
+            "sigma_pf": 0.5,
+            "expected_sigma_pf": 0.5,
+            "sigma_pe": 0.2,
+            "expected_sigma_pe": 0.2,
+            "match": true
+          }
+        },
+        "rate_only": {
+          "min": {
+            "A": {
+              "sigma_pe": 0.08000000000000002,
+              "expected": 0.08,
+              "true_rate_from_sets": 0.08,
+              "match": true,
+              "upper_bound_holds": true
+            },
+            "B": {
+              "sigma_pe": 0.12,
+              "expected": 0.12,
+              "true_rate_from_sets": 0.12,
+              "match": true,
+              "upper_bound_holds": true
+            },
+            "AND_AB": {
+              "sigma_pe": 0.08000000000000002,
+              "expected": 0.08,
+              "true_rate_from_sets": 0.0,
+              "match": true,
+              "upper_bound_holds": true
+            },
+            "OR_AB": {
+              "sigma_pe": 0.2,
+              "expected": 0.2,
+              "true_rate_from_sets": 0.2,
+              "match": true,
+              "upper_bound_holds": true
+            },
+            "TOP": {
+              "sigma_pe": 0.28,
+              "expected": 0.28,
+              "true_rate_from_sets": 0.2,
+              "match": true,
+              "upper_bound_holds": true
+            }
+          },
+          "product": {
+            "A": {
+              "sigma_pe": 0.08000000000000002,
+              "expected": 0.08,
+              "true_rate_from_sets": 0.08,
+              "match": true,
+              "upper_bound_holds": null
+            },
+            "B": {
+              "sigma_pe": 0.12,
+              "expected": 0.12,
+              "true_rate_from_sets": 0.12,
+              "match": true,
+              "upper_bound_holds": null
+            },
+            "AND_AB": {
+              "sigma_pe": 0.009600000000000001,
+              "expected": 0.0096,
+              "true_rate_from_sets": 0.0,
+              "match": true,
+              "upper_bound_holds": null
+            },
+            "OR_AB": {
+              "sigma_pe": 0.2,
+              "expected": 0.2,
+              "true_rate_from_sets": 0.2,
+              "match": true,
+              "upper_bound_holds": null
+            },
+            "TOP": {
+              "sigma_pe": 0.2096,
+              "expected": 0.2096,
+              "true_rate_from_sets": 0.2,
+              "match": true,
+              "upper_bound_holds": null
+            }
+          }
+        }
+      },
+      "inclusion": {
+        "dataset_path": {
+          "A": {
+            "sigma_pf": 0.2,
+            "expected_sigma_pf": 0.2,
+            "sigma_pe": 0.08,
+            "expected_sigma_pe": 0.08,
+            "match": true
+          },
+          "B": {
+            "sigma_pf": 0.3,
+            "expected_sigma_pf": 0.3,
+            "sigma_pe": 0.12,
+            "expected_sigma_pe": 0.12,
+            "match": true
+          },
+          "AND_AB": {
+            "sigma_pf": 0.2,
+            "expected_sigma_pf": 0.2,
+            "sigma_pe": 0.08,
+            "expected_sigma_pe": 0.08,
+            "match": true
+          },
+          "OR_AB": {
+            "sigma_pf": 0.3,
+            "expected_sigma_pf": 0.3,
+            "sigma_pe": 0.12,
+            "expected_sigma_pe": 0.12,
+            "match": true
+          },
+          "TOP": {
+            "sigma_pf": 0.3,
+            "expected_sigma_pf": 0.3,
+            "sigma_pe": 0.12,
+            "expected_sigma_pe": 0.12,
+            "match": true
+          }
+        },
+        "rate_only": {
+          "min": {
+            "A": {
+              "sigma_pe": 0.08000000000000002,
+              "expected": 0.08,
+              "true_rate_from_sets": 0.08,
+              "match": true,
+              "upper_bound_holds": true
+            },
+            "B": {
+              "sigma_pe": 0.12,
+              "expected": 0.12,
+              "true_rate_from_sets": 0.12,
+              "match": true,
+              "upper_bound_holds": true
+            },
+            "AND_AB": {
+              "sigma_pe": 0.08000000000000002,
+              "expected": 0.08,
+              "true_rate_from_sets": 0.08,
+              "match": true,
+              "upper_bound_holds": true
+            },
+            "OR_AB": {
+              "sigma_pe": 0.2,
+              "expected": 0.2,
+              "true_rate_from_sets": 0.12,
+              "match": true,
+              "upper_bound_holds": true
+            },
+            "TOP": {
+              "sigma_pe": 0.28,
+              "expected": 0.28,
+              "true_rate_from_sets": 0.12,
+              "match": true,
+              "upper_bound_holds": true
+            }
+          },
+          "product": {
+            "A": {
+              "sigma_pe": 0.08000000000000002,
+              "expected": 0.08,
+              "true_rate_from_sets": 0.08,
+              "match": true,
+              "upper_bound_holds": null
+            },
+            "B": {
+              "sigma_pe": 0.12,
+              "expected": 0.12,
+              "true_rate_from_sets": 0.12,
+              "match": true,
+              "upper_bound_holds": null
+            },
+            "AND_AB": {
+              "sigma_pe": 0.009600000000000001,
+              "expected": 0.0096,
+              "true_rate_from_sets": 0.08,
+              "match": true,
+              "upper_bound_holds": null
+            },
+            "OR_AB": {
+              "sigma_pe": 0.2,
+              "expected": 0.2,
+              "true_rate_from_sets": 0.12,
+              "match": true,
+              "upper_bound_holds": null
+            },
+            "TOP": {
+              "sigma_pe": 0.2096,
+              "expected": 0.2096,
+              "true_rate_from_sets": 0.12,
+              "match": true,
+              "upper_bound_holds": null
+            }
+          }
+        }
+      },
+      "composite": {
+        "dataset_path": {
+          "A": {
+            "sigma_pf": 0.2,
+            "expected_sigma_pf": 0.2,
+            "sigma_pe": 0.08,
+            "expected_sigma_pe": 0.08,
+            "match": true
+          },
+          "B": {
+            "sigma_pf": 0.3,
+            "expected_sigma_pf": 0.3,
+            "sigma_pe": 0.12,
+            "expected_sigma_pe": 0.12,
+            "match": true
+          },
+          "AND_AB": {
+            "sigma_pf": 0.16,
+            "expected_sigma_pf": 0.16,
+            "sigma_pe": 0.04,
+            "expected_sigma_pe": 0.04,
+            "match": true
+          },
+          "C": {
+            "sigma_pf": 0.1,
+            "expected_sigma_pf": 0.1,
+            "sigma_pe": 0.05,
+            "expected_sigma_pe": 0.05,
+            "match": true
+          },
+          "TOP": {
+            "sigma_pf": 0.26,
+            "expected_sigma_pf": 0.26,
+            "sigma_pe": 0.09,
+            "expected_sigma_pe": 0.09,
+            "match": true
+          }
+        },
+        "rate_only": {
+          "min": {
+            "A": {
+              "sigma_pe": 0.08000000000000002,
+              "expected": 0.08,
+              "true_rate_from_sets": 0.08,
+              "match": true,
+              "upper_bound_holds": true
+            },
+            "B": {
+              "sigma_pe": 0.12,
+              "expected": 0.12,
+              "true_rate_from_sets": 0.12,
+              "match": true,
+              "upper_bound_holds": true
+            },
+            "AND_AB": {
+              "sigma_pe": 0.08000000000000002,
+              "expected": 0.08,
+              "true_rate_from_sets": 0.04,
+              "match": true,
+              "upper_bound_holds": true
+            },
+            "C": {
+              "sigma_pe": 0.05,
+              "expected": 0.05,
+              "true_rate_from_sets": 0.05,
+              "match": true,
+              "upper_bound_holds": true
+            },
+            "TOP": {
+              "sigma_pe": 0.13,
+              "expected": 0.13,
+              "true_rate_from_sets": 0.09,
+              "match": true,
+              "upper_bound_holds": true
+            }
+          },
+          "product": {
+            "A": {
+              "sigma_pe": 0.08000000000000002,
+              "expected": 0.08,
+              "true_rate_from_sets": 0.08,
+              "match": true,
+              "upper_bound_holds": null
+            },
+            "B": {
+              "sigma_pe": 0.12,
+              "expected": 0.12,
+              "true_rate_from_sets": 0.12,
+              "match": true,
+              "upper_bound_holds": null
+            },
+            "AND_AB": {
+              "sigma_pe": 0.009600000000000001,
+              "expected": 0.0096,
+              "true_rate_from_sets": 0.04,
+              "match": true,
+              "upper_bound_holds": null
+            },
+            "C": {
+              "sigma_pe": 0.05,
+              "expected": 0.05,
+              "true_rate_from_sets": 0.05,
+              "match": true,
+              "upper_bound_holds": null
+            },
+            "TOP": {
+              "sigma_pe": 0.0596,
+              "expected": 0.0596,
+              "true_rate_from_sets": 0.09,
+              "match": true,
+              "upper_bound_holds": null
+            }
+          }
+        }
+      }
+    }
+  },
+  "FT-2": {
+    "delta_b": 0.016666666666666666,
+    "n_req": 3830,
+    "k_req": 3543,
+    "code_n_req": 3830,
+    "code_k_req": 3543,
+    "n_and_threshold_match": true,
+    "pass_rule_matches_every_k": true,
+    "n_minus_1_flagged": true,
+    "exact_pass_probability": {
+      "0.85": 8.729080824449093e-46,
+      "0.899": 1.4480798659729042e-08,
+      "0.9": 4.3958717154617086e-08,
+      "0.925": 0.5095849327571618,
+      "0.95": 0.9999999999861618
+    },
+    "max_false_pass_below_r0": 4.3958717154617086e-08,
+    "false_pass_within_delta_b": true
+  },
+  "IS-2-SNIS": {
+    "p": 0.01,
+    "q": 0.1,
+    "w1": 0.09999999999999999,
+    "w0": 1.0999999999999999,
+    "by_n": {
+      "100": {
+        "max_abs_difference": 2.7755575615628914e-16,
+        "mismatches": [],
+        "mismatch_probability": 0.0,
+        "exact_bias": 0.00010007237533400312,
+        "exact_rmse": 0.003340339076969472,
+        "exact_coverage_all": 0.9378423593329615,
+        "exact_no_interval_rate": 2.6561398888125254e-05,
+        "exact_coverage_given_interval": 0.9378672703996347
+      },
+      "1000": {
+        "max_abs_difference": 4.440892098500626e-15,
+        "mismatches": [],
+        "mismatch_probability": 0.0,
+        "exact_bias": 9.910605903591316e-06,
+        "exact_rmse": 0.0010448108929383094,
+        "exact_coverage_all": 0.944421797583401,
+        "exact_no_interval_rate": 1.1102230246251565e-16,
+        "exact_coverage_given_interval": 0.9444217975834011
+      }
+    },
+    "q_equals_p_estimate": 0.03,
+    "q_equals_p_match": true,
+    "scale_invariant": true,
+    "all_match": true
+  },
+  "IS-4": {
+    "0.05": {
+      "p": 0.05,
+      "looks": 591,
+      "accept_null": 0.9999922246789227,
+      "accept_alternative": 0.0,
+      "undecided_at_n_max": 7.775321158061055e-06,
+      "expected_sample_count": 18783.32661483608,
+      "median_sample_count": 18699,
+      "any_look_noncovered": 1.5183092521804127e-17
+    },
+    "0.1": {
+      "p": 0.1,
+      "looks": 591,
+      "accept_null": 1.967729941351571e-14,
+      "accept_alternative": 0.0,
+      "undecided_at_n_max": 1.0000000000000648,
+      "expected_sample_count": 20000.000000001543,
+      "median_sample_count": 20000,
+      "any_look_noncovered": 3.887894459120814e-14
+    },
+    "0.2": {
+      "p": 0.2,
+      "looks": 591,
+      "accept_null": 9.8379163238084e-15,
+      "accept_alternative": 9.777135346172753e-15,
+      "undecided_at_n_max": 1.0000000000001203,
+      "expected_sample_count": 20000.00000000266,
+      "median_sample_count": 20000,
+      "any_look_noncovered": 1.0515182857747026e-13
+    },
+    "0.3": {
+      "p": 0.3,
+      "looks": 591,
+      "accept_null": 6.373958216688151e-15,
+      "accept_alternative": 7.585358070213789e-14,
+      "undecided_at_n_max": 1.0000000000000946,
+      "expected_sample_count": 20000.00000000261,
+      "median_sample_count": 20000,
+      "any_look_noncovered": 1.4555956595445844e-13
+    },
+    "0.5": {
+      "p": 0.5,
+      "looks": 591,
+      "accept_null": 5.285730626632627e-33,
+      "accept_alternative": 1.0000000000000357,
+      "undecided_at_n_max": 3.016505567816953e-36,
+      "expected_sample_count": 862.9991455311706,
+      "median_sample_count": 852,
+      "any_look_noncovered": 2.1577969207006058e-14
+    }
+  }
+}

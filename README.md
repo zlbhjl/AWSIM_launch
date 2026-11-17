@@ -179,6 +179,8 @@ python3 run_orchestrator_cluster_v2.py \
 - 各評価の `diagnostics.guarantee` に、保証の種類 (`dkw` / `approximate_kde` / `none_mixed_samples`) が記録されます。
 - `--stopping-rule` で、評価のタイミングと保証が明確な統計アルゴリズムを選べます (`binomial_ci_fixed_strict`、`binomial_ci_sequential_anytime`、`dkw_fixed_strict`、`dkw_sequential_anytime`、`dkw_sequential_stagewise`、`sprt_wald`、`ebstop_anytime`)。既定は今までどおりの動作 (`legacy`) です。IID 型の対象と PRISM の固定パラメータで使えます。
 - 真の値が分かる対象で、各手法の被覆率を 2,000 回のくり返しで測りました。逐次の DKW は、区間の端の誤りとステージ内での毎回の評価のため 82.6〜85.9% で約束 (95%) を下回っていました。両方を直した後は 100% で、新しいルールもすべて約束を満たしました ([docs/validation/coverage.md](docs/validation/coverage.md))。
+- `--stopping-rule` の DKW 規則では、`--max-samples` は帯を作る値の個数です。失敗した標本・値の出なかった標本は、その数だけ次の番号の新しい標本で置き換えます (上限は `--max-issued-samples`、既定は `--max-samples` の 1.1 倍)。置き換えるかどうかは失敗の数だけで決め、値は見ません (2026-11-08。修正前は、未解決の標本が 1 つでもあると `dkw_fixed_strict` が判定を出さずに待ち続けていました)。
+- 正解が式で分かる対象 (`targets/two_state`、`targets/known_region`) で、FT4D、自己正規化 IS、重み付き逐次判定、DKW の帯全体と別の分位点、GP 探索も確かめました (2026-11-17、[docs/validation/coverage.md](docs/validation/coverage.md)、個票は [results/validation/](results/validation/))。この照合で、重点サンプリングの評価の 2 つの不具合 (自己正規化 IS の丸めで推定値が 1 を超える、寄与が全て等しいと幅 0 の区間を出す) が見つかり、直しました ([docs/importance_sampling.md](docs/importance_sampling.md) の 8.)。正規近似の幅で止める `importance_width` は保証がなく、被覆率は 74.4% でした。保証が必要なら `weighted_sequential` を使います。
 
 ### 重点サンプリング
 
@@ -481,6 +483,17 @@ Notes on statistical guarantees:
 - The coverage of each method was measured with 2,000 repetitions on a target with known truth. Sequential DKW reached only
   82.6–85.9%, below the promised 95%, because of wrong interval ends and evaluation after every sample within a stage; after both
   fixes it reaches 100%, and all new rules met the promise ([docs/validation/coverage.md](docs/validation/coverage.md)).
+- With the DKW rules of `--stopping-rule`, `--max-samples` is the number of values that build the band. Each failed sample, or
+  sample without a value, is replaced by a new sample with the next index (at most `--max-issued-samples`, by default 1.1 times
+  `--max-samples`). Whether to replace depends only on the number of failures, never on the values (2026-11-08; before the fix,
+  `dkw_fixed_strict` waited forever without a verdict if even one sample stayed unresolved).
+- FT4D, self-normalized IS, the weighted sequential decision, the whole DKW band and other quantiles, and GP exploration were also
+  checked on targets whose truth has a formula (`targets/two_state`, `targets/known_region`; 2026-11-17,
+  [docs/validation/coverage.md](docs/validation/coverage.md); per-run files in [results/validation/](results/validation/)).
+  The checks found two defects in the importance-sampling evaluation, now fixed: rounding pushed the self-normalized estimate
+  above 1, and equal contributions gave a zero-width interval ([docs/importance_sampling.md](docs/importance_sampling.md), 8.).
+  `importance_width`, which stops on the normal-approximation width, has no guarantee; its coverage was 74.4%. Use
+  `weighted_sequential` when a guarantee is needed.
 
 ### Importance sampling
 

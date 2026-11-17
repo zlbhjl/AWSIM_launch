@@ -9,7 +9,8 @@ Operating an AWSIM cluster (container profiles, automatic recovery, timeouts, mo
 
 ## `container_profile` を切り替えるときの扱い
 
-- 現在サポートしている `container_profile` は `legacy`、`autoware171`、`autoware180`、`autoware180_ekfdiagfix`、`autoware190`、`autoware190_ekfdiagfix` です。
+- 現在サポートしている `container_profile` は `legacy`、`autoware171`、`autoware0412_bridge`、`autoware180`、`autoware180_ekfdiagfix`、`autoware190`、`autoware190_ekfdiagfix` です。
+- `autoware0412_bridge` は、旧環境の Autoware（v0.41.2 の改造版 `autoware0412`、ホストの `~/autoware` と同じ build）を `autoware171` と同じ bridge・非 privileged・loopback だけの DDS で動かす profile です。旧環境の image を `legacy`（host network）で動かさないために用意しました。詳細は [docker/README_autoware_0412_bridge.md](../docker/README_autoware_0412_bridge.md) を参照してください。
 - `legacy` は旧来寄りのコンテナ起動条件で、`image=autoware_internal:2026`、`network_mode=host`、`privileged=true` を使います。
 - `autoware171` は `1.7.1` 系の現在の運用条件で、`image=autoware_internal:2026-1.7.1-x11-verified-20260808`、`network_mode=bridge`、`privileged=false` を使います。
 - `autoware180` は公式 `1.8.0` 比較用、`autoware180_ekfdiagfix` は AWSIM 運用向けの EKF 診断 overlay 版です。どちらも `autoware180_runtime/maps` と `autoware180_runtime/ml_models` を mount します。
@@ -462,8 +463,12 @@ node). Replace the node numbers and paths with those of your environment. Set th
 
 ## Switching `container_profile`
 
-- The supported `container_profile` values are `legacy`, `autoware171`, `autoware180`, `autoware180_ekfdiagfix`, `autoware190`, and
-  `autoware190_ekfdiagfix`.
+- The supported `container_profile` values are `legacy`, `autoware171`, `autoware0412_bridge`, `autoware180`,
+  `autoware180_ekfdiagfix`, `autoware190`, and `autoware190_ekfdiagfix`.
+- `autoware0412_bridge` runs the older Autoware (the modified v0.41.2 build `autoware0412`, the same build as the host's
+  `~/autoware`) with the same bridge network, no privileges and loopback-only DDS as `autoware171`. It exists so that the older
+  image does not have to run as `legacy` (host network). See
+  [docker/README_autoware_0412_bridge.md](../docker/README_autoware_0412_bridge.md) (Japanese only).
 - `legacy` uses the older container settings: `image=autoware_internal:2026`, `network_mode=host`, `privileged=true`.
 - `autoware171` is the current setup for the `1.7.1` line: `image=autoware_internal:2026-1.7.1-x11-verified-20260808`,
   `network_mode=bridge`, `privileged=false`.

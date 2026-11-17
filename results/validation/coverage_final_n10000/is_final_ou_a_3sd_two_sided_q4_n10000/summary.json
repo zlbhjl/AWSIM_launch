@@ -1,0 +1,65 @@
+{
+  "reps": 2000,
+  "seed_base": 20270101,
+  "scenarios": [
+    {
+      "scenario": "is_final_ou_a_3sd_two_sided_q4_n10000",
+      "engine": "importance_fixed",
+      "mode": "importance_probability",
+      "description": "Fixed final plan ou_a_3sd_two_sided_q4.yaml (pilot-tuned Q), n=10000 ordinary + 10000 importance paths",
+      "reps": 2000,
+      "correct_rate": 0.822,
+      "correct_rate_ci95": [
+        0.8045178156014436,
+        0.8385326135741191
+      ],
+      "nominal": 0.95,
+      "below_nominal": true,
+      "mean_sample_count": 10000.0,
+      "truth": 0.0026997960632601866,
+      "intervals": {
+        "mc_wilson": {
+          "coverage": 0.9495,
+          "coverage_ci95": [
+            0.9389741333719944,
+            0.9586815775186653
+          ],
+          "below_nominal": false,
+          "missing_rate": 0.0,
+          "mean_width": 0.0020581999365468368
+        },
+        "is_normal": {
+          "coverage": 0.822,
+          "coverage_ci95": [
+            0.8045178156014436,
+            0.8385326135741191
+          ],
+          "below_nominal": true,
+          "missing_rate": 0.0,
+          "mean_width": 0.0019907304696908704
+        }
+      },
+      "estimators": {
+        "mc": {
+          "mean": 0.0026957000000000096,
+          "bias": -4.096063260186571e-06,
+          "std": 0.0005290665985798654,
+          "rmse": 0.0005289501750961332,
+          "relative_rmse": 0.1959222706834345,
+          "no_event_rate": 0.0,
+          "missing_rate": 0.0
+        },
+        "is": {
+          "mean": 0.002707203456513139,
+          "bias": 7.407393252949183e-06,
+          "std": 0.0009164283166590007,
+          "rmse": 0.0009162291245204241,
+          "relative_rmse": 0.3393697535116839,
+          "no_event_rate": 0.0,
+          "missing_rate": 0.0
+        }
+      },
+      "mean_seconds_per_path": 0.002939924983552048
+    }
+  ]
+}

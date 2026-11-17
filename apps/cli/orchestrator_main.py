@@ -19,6 +19,7 @@ from apps.cli.worker_main import LEGACY_MODES, parse_param_assignments
 from orchestration.orchestrator import Orchestrator, OrchestratorConfig, build_task_payload
 from runtime.container.profile_registry import list_container_profiles
 from runtime.cluster.ray_queue import TaskQueue
+from runtime.cluster.worker_watchdog import parse_restart_max_count
 from evaluation.stopping_rules import STOPPING_RULE_NAMES
 from targets.registry import apply_target_defaults, default_config_module, get_target_plugin, list_target_names
 from targets.statistical import load_statistical_target_profile, supports_iid_sampling
@@ -89,7 +90,10 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--seed", type=int, default=42,
-        help="Deterministic seed for target=dynamics statistical sampling.",
+        help=(
+            "Seed of the input draws: statistical sampling of every target, and the uniform draws and "
+            "candidate choice of the GP exploration. Runs that must be independent need different seeds."
+        ),
     )
     parser.add_argument("--worker-id", default="worker_v2_local", help="Worker identifier.")
     parser.add_argument(
@@ -114,6 +118,15 @@ def build_parser() -> argparse.ArgumentParser:
         "--focus_points",
         default=None,
         help="Legacy JSON string for focus mode points. When omitted in focus mode, FOCUS_POINTS is loaded from the case-kind module.",
+    )
+    parser.add_argument(
+        "--no-focus-points",
+        action="store_true",
+        help=(
+            "Explore the whole input ranges: do not start from the case kind's FOCUS_POINTS. Without it, "
+            "explore/focus draw their candidates around those points (uturn: 6 points inside the collision "
+            "region) and repeat each point exactly."
+        ),
     )
     parser.add_argument(
         "--ext_mode",
@@ -148,6 +161,15 @@ def build_parser() -> argparse.ArgumentParser:
         type=int,
         default=None,
         help="Fail before dispatch when the eligible replay row count differs.",
+    )
+    parser.add_argument(
+        "--replay-repeats",
+        type=int,
+        default=1,
+        help=(
+            "Run every eligible replay row this many times with the same inputs (round-robin: the first "
+            "run of every row, then the second, ...). Each run records meta_replay_repeat_index."
+        ),
     )
     parser.add_argument(
         "--run-id",
@@ -259,6 +281,17 @@ def build_parser() -> argparse.ArgumentParser:
         help="Optional statistical sampling cap used by dkw_fixed/binomial_ci modes.",
     )
     parser.add_argument(
+        "--max-issued-samples",
+        dest="max_issued_samples",
+        type=int,
+        default=None,
+        help=(
+            "AWSIM with a DKW --stopping-rule: a sample that gives no value (every attempt failed, "
+            "lost) is replaced by a new one until --max-samples values are in; at most this many "
+            "samples are issued in all (default: --max-samples plus 10%%)."
+        ),
+    )
+    parser.add_argument(
         "--resume-from",
         default=None,
         help="Optional directory containing a past <case_kind>_dataset.csv to restore.",
@@ -312,6 +345,31 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_false",
         default=True,
         help="Cluster mode only. Disable the default rsync of ~/AWSIM_launch to remote worker nodes.",
+    )
+    parser.add_argument(
+        "--record-gpu",
+        action="store_true",
+        help=(
+            "AWSIM: record the GPU state (utilization, temperature, clocks, power, memory, throttle reasons) "
+            "every 0.5 s during each case to <trace>_gpu.csv next to the trace."
+        ),
+    )
+    parser.add_argument(
+        "--record-system",
+        action="store_true",
+        help=(
+            "AWSIM: record the SSD holding the traces (temperature, read/write MB/s, busy share, wait per "
+            "request, requests in flight, free space) and the CPU (temperature, busy share, load, free memory) "
+            "every 0.5 s during each case to <trace>_sys.csv next to the trace (runtime/container/system_recorder.py)."
+        ),
+    )
+    parser.add_argument(
+        "--fresh-infra-per-sample",
+        action="store_true",
+        help=(
+            "Cluster mode only (target=awsim). Workers start AWSIM, Autoware and the monitor again for every "
+            "case instead of keeping them between cases, so no case runs in a world a previous case left."
+        ),
     )
     parser.add_argument(
         "--sync-awsim-script-py",
@@ -439,9 +497,10 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--worker-restart-max-count",
-        type=int,
+        type=parse_restart_max_count,
         default=2,
-        help="Cluster mode only. Maximum automatic worker container restarts per node.",
+        help="Cluster mode only. Maximum automatic worker container restarts per node "
+        "('unlimited' for no limit).",
     )
     parser.add_argument(
         "--worker-restart-log-tail-lines",
@@ -668,6 +727,16 @@ def build_parser() -> argparse.ArgumentParser:
         help="Maximum sample count before ebstop stops without convergence.",
     )
     parser.add_argument(
+        "--dkw-target-metric",
+        "--dkw_target_metric",
+        dest="dkw_target_metric",
+        default=None,
+        help=(
+            "Metric column of dkw/dkw_fixed and the dkw stopping rules on targets with input ranges "
+            "(AWSIM); default: the case kind's setting (AWSIM uturn: z_margin)."
+        ),
+    )
+    parser.add_argument(
         "--prism-dkw-target-metric",
         "--prism_dkw_target_metric",
         dest="prism_dkw_target_metric",
@@ -718,6 +787,8 @@ def validate_args(args: argparse.Namespace) -> None:
     if run_id and re.fullmatch(r"[A-Za-z0-9_.-]+", str(run_id)) is None:
         raise ValueError("--run-id may contain only letters, numbers, '.', '_' and '-'")
     replay_expected_count = getattr(args, "replay_expected_count", None)
+    if int(getattr(args, "replay_repeats", 1) or 1) <= 0:
+        raise ValueError("--replay-repeats must be a positive integer")
     if replay_expected_count is not None and replay_expected_count <= 0:
         raise ValueError("--replay-expected-count must be a positive integer")
     validate_orchestrator_for_target(args)
@@ -851,6 +922,10 @@ def validate_args(args: argparse.Namespace) -> None:
     max_samples = getattr(args, "max_samples", None)
     if max_samples is not None and max_samples <= 0:
         raise ValueError("--max-samples must be a positive integer")
+    max_issued_samples = getattr(args, "max_issued_samples", None)
+    if max_issued_samples is not None:
+        if max_samples is None or max_issued_samples < max_samples:
+            raise ValueError("--max-issued-samples needs --max-samples and must be at least --max-samples")
     binomial_confidence = getattr(args, "binomial_confidence", 0.95)
     if not 0.0 < float(binomial_confidence) < 1.0:
         raise ValueError("--binomial-confidence must satisfy 0.0 < value < 1.0")
@@ -990,8 +1065,11 @@ def build_orchestrator_config(args: argparse.Namespace) -> OrchestratorConfig:
         ),
         container_profile=getattr(args, "container_profile", None),
         scenario_profile=getattr(args, "scenario_profile", None),
+        # []: no focus points (whole ranges); None: the case kind's FOCUS_POINTS.
         focus_points=(
-            [dict(point) for point in getattr(args, "focus_points", [])]
+            []
+            if getattr(args, "no_focus_points", False)
+            else [dict(point) for point in getattr(args, "focus_points", [])]
             if getattr(args, "focus_points", None)
             else None
         ),
@@ -1000,6 +1078,7 @@ def build_orchestrator_config(args: argparse.Namespace) -> OrchestratorConfig:
         replay_csv=getattr(args, "replay_csv", None),
         replay_reason_pattern=getattr(args, "replay_reason_pattern", "BINOMIAL_CI:"),
         replay_expected_count=getattr(args, "replay_expected_count", None),
+        replay_repeats=int(getattr(args, "replay_repeats", 1) or 1),
         history_path=getattr(args, "history_path", None),
         ext_mode=getattr(args, "ext_mode", "cvm"),
         queue_actor_name=getattr(args, "queue_actor_name", "local_task_queue"),
@@ -1015,6 +1094,7 @@ def build_orchestrator_config(args: argparse.Namespace) -> OrchestratorConfig:
         refresh_interval=getattr(args, "refresh_interval", None),
         max_strategy_cases=getattr(args, "max_strategy_cases", None),
         max_samples=getattr(args, "max_samples", None),
+        max_issued_samples=getattr(args, "max_issued_samples", None),
         resume_from=getattr(args, "resume_from", None),
         resume_current_only=getattr(args, "resume_current_only", False),
         scenario_type=getattr(args, "scenario_type", None),
@@ -1053,6 +1133,7 @@ def build_orchestrator_config(args: argparse.Namespace) -> OrchestratorConfig:
         ),
         ebstop_confidence=getattr(args, "ebstop_confidence", 0.95),
         ebstop_max_samples=getattr(args, "ebstop_max_samples", 2000),
+        dkw_target_metric=getattr(args, "dkw_target_metric", None),
         prism_dkw_target_metric=getattr(
             args, "prism_dkw_target_metric", "steps_to_failure_capped"
         ),

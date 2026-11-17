@@ -9,6 +9,7 @@ from runtime.container.profile import (
 AWSIM_PROFILES = (
     "legacy",
     "autoware171",
+    "autoware0412_bridge",
     "autoware180",
     "autoware180_ekfdiagfix",
     "autoware190",

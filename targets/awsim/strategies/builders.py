@@ -37,7 +37,8 @@ def build_replay_strategy(orchestrator, config) -> ReplayCsvStrategy:
             target=config.target,
             reason_pattern=config.replay_reason_pattern,
             expected_count=config.replay_expected_count,
-            completed_source_loop_nums=frozenset(load_completed_replay_source_loops(orchestrator, config)),
+            repeats=int(getattr(config, "replay_repeats", 1) or 1),
+            completed_runs=frozenset(load_completed_replay_runs(orchestrator, config)),
         )
     )
 
@@ -58,17 +59,30 @@ def load_replay_case_definition(config_module: object, case_kind: str) -> dict[s
     }
 
 
-def load_completed_replay_source_loops(orchestrator, config) -> set[int]:
+def load_completed_replay_runs(orchestrator, config) -> set[tuple[int, int]]:
+    """(source loop, repeat) pairs already in the output dataset; a row without a repeat index is repeat 1."""
     dataset = orchestrator._build_dataset_repository(config).load_dataset()
     if dataset is None or "meta_replay_source_loop_num" not in dataset.columns:
         return set()
-    completed: set[int] = set()
-    for value in dataset["meta_replay_source_loop_num"].dropna().tolist():
+    repeats = (dataset["meta_replay_repeat_index"] if "meta_replay_repeat_index" in dataset.columns
+               else [None] * len(dataset))
+    completed: set[tuple[int, int]] = set()
+    for loop_value, repeat_value in zip(dataset["meta_replay_source_loop_num"].tolist(), list(repeats)):
         try:
-            completed.add(int(float(value)))
+            loop_num = int(float(loop_value))
         except (TypeError, ValueError):
             continue
+        try:
+            repeat = int(float(repeat_value)) if repeat_value is not None and repeat_value == repeat_value else 1
+        except (TypeError, ValueError):
+            repeat = 1
+        completed.add((loop_num, repeat))
     return completed
+
+
+def load_completed_replay_source_loops(orchestrator, config) -> set[int]:
+    """Source loops with a recorded run (kept for callers of the single-run replay)."""
+    return {loop_num for loop_num, _repeat in load_completed_replay_runs(orchestrator, config)}
 
 
 def active_learning_target_total(config, last_loop_num: int) -> int | None:

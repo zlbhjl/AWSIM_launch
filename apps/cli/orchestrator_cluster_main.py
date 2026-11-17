@@ -113,6 +113,11 @@ def start_cluster(
     return ClusterSession(head_address, ray_module, task_queue_actor, cluster_summary)
 
 
+def _restart_limit(value: object) -> int | None:
+    """``--worker-restart-max-count``: a count, or None for no limit."""
+    return None if value is None else int(value)
+
+
 def build_worker_restarter(
     args: argparse.Namespace,
     cluster_manager: ClusterManager,
@@ -141,7 +146,7 @@ def build_worker_restarter(
             stale_timeout_sec=float(getattr(args, "stale_worker_timeout_sec", 600.0)),
             check_interval_loops=int(getattr(args, "stale_worker_check_interval_loops", 5)),
             restart_cooldown_sec=float(getattr(args, "stale_worker_restart_cooldown_sec", 600.0)),
-            max_restart_count=int(getattr(args, "worker_restart_max_count", 2)),
+            max_restart_count=_restart_limit(getattr(args, "worker_restart_max_count", 2)),
             log_tail_lines=int(getattr(args, "worker_restart_log_tail_lines", 100)),
             gpu_max_restarts_per_24h=int(getattr(args, "gpu_worker_max_restarts_per_24h", 5)),
             gpu_max_consecutive_failures=int(getattr(args, "gpu_worker_max_consecutive_failures", 3)),
@@ -211,6 +216,9 @@ def run_cluster_orchestrator(argv: Sequence[str] | None = None) -> int:
         dataset_csv=getattr(args, "dataset_csv", None),
         ext_mode=getattr(args, "ext_mode", "cvm"),
         headless=getattr(args, "headless", False),
+        fresh_infra_per_sample=getattr(args, "fresh_infra_per_sample", False),
+        record_gpu=getattr(args, "record_gpu", False),
+        record_system=getattr(args, "record_system", False),
         with_host_worker=getattr(args, "with_host_worker", False),
         refresh_interval=getattr(args, "refresh_interval", 10),
         shared_store_actor_name=shared_store_actor_name,

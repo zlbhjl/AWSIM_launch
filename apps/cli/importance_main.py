@@ -27,6 +27,7 @@ from orchestration.importance.runner import (
 )
 from orchestration.sampling_plan import load_sampling_plan
 from orchestration.seeding import PAIRINGS, PHASES
+from runtime.cluster.worker_watchdog import parse_restart_max_count
 
 
 def build_parser(hooks: ImportanceSamplingHooks | None = None, *, target: str | None = None) -> argparse.ArgumentParser:
@@ -69,11 +70,17 @@ def build_parser(hooks: ImportanceSamplingHooks | None = None, *, target: str | 
     cluster.add_argument("--max-attempts", type=int, default=3,
                          help="attempts per sample in total: a failed or lost sample is run again with the same inputs")
     cluster.add_argument("--max-in-flight", type=int, default=None,
-                         help="cases queued or running at once; default: the number of launched workers")
+                         help="cases queued or running at once; default: twice the number of launched workers, "
+                              "so a stuck case does not leave the other workers without work")
+    cluster.add_argument("--worker-queue-empty-wait-timeout-sec", type=float, default=None,
+                         help="seconds a worker keeps waiting on an empty queue before it exits; "
+                              "default: twice the case timeout, so a worker outlasts a stuck case")
     cluster.add_argument("--cluster-poll-interval", type=float, default=2.0,
                          help="seconds between checks for finished cases")
     cluster.add_argument("--auto-restart-stale-workers", action="store_true")
     cluster.add_argument("--auto-restart-missing-workers", action="store_true")
+    cluster.add_argument("--worker-restart-max-count", type=parse_restart_max_count, default=2,
+                         help="automatic restarts per worker container ('unlimited' for no limit)")
     if hooks is not None:
         add_arguments = getattr(hooks, "add_arguments", None)
         if callable(add_arguments):
@@ -142,6 +149,30 @@ def _default_case_timeout(target: str, launch_options: dict[str, object]) -> flo
     return float(hook(str(launch_options.get("case_kind", target))))
 
 
+def cluster_max_in_flight(requested: int | None, launched_workers: int) -> int:
+    """Cases queued or running at once: as asked, else twice the launched workers.
+
+    With only one case per worker, a case stuck on a lost worker leaves another
+    worker with an empty queue until the case times out, and that worker exits.
+    """
+    if requested:
+        return int(requested)
+    return max(1, 2 * int(launched_workers))
+
+
+def worker_empty_wait_sec(requested: float | None, case_timeout_sec: float) -> float:
+    """How long a worker waits on an empty queue: as asked, else twice the case timeout.
+
+    A worker then outlasts a stuck case (it comes back when it times out); at the
+    end of a run the stop signal ends the waiting workers anyway.
+    """
+    if requested is not None:
+        if float(requested) < 0.0:
+            raise ValueError("--worker-queue-empty-wait-timeout-sec must be non-negative")
+        return float(requested)
+    return 2.0 * float(case_timeout_sec)
+
+
 def run_on_cluster(hooks: ImportanceSamplingHooks, args: argparse.Namespace, config: ImportanceRunConfig) -> dict[str, object]:
     """Start the cluster's workers for the plan's target and run the experiment on them."""
     import re
@@ -164,6 +195,7 @@ def run_on_cluster(hooks: ImportanceSamplingHooks, args: argparse.Namespace, con
     # Fresh actors per run: detached actors are reused by name and would carry
     # another run's queue or output files.
     tag = re.sub(r"[^A-Za-z0-9_.-]+", "-", f"{plan.experiment_id}-{time.strftime('%Y%m%d%H%M%S')}")
+    case_timeout = args.case_timeout if args.case_timeout is not None else _default_case_timeout(plan.target, options)
     cluster_dir = Path(args.output_root).resolve() / "cluster" / tag
     cluster_dir.mkdir(parents=True, exist_ok=True)
     records_path = cluster_dir / "records.jsonl"
@@ -175,6 +207,8 @@ def run_on_cluster(hooks: ImportanceSamplingHooks, args: argparse.Namespace, con
         target=plan.target,
         dataset_csv=str(cluster_dir / "dataset.csv"),
         shared_store_actor_name=store_name,
+        worker_queue_empty_wait_timeout_sec=worker_empty_wait_sec(
+            getattr(args, "worker_queue_empty_wait_timeout_sec", None), case_timeout),
         **options,
     )
     manager = ClusterManager()
@@ -189,8 +223,8 @@ def run_on_cluster(hooks: ImportanceSamplingHooks, args: argparse.Namespace, con
         queue=gateway,
         feed=JsonlRecordFeed(records_path),
         side_root=cluster_dir,
-        max_in_flight=args.max_in_flight or max(1, len(launched)),
-        case_timeout_sec=args.case_timeout if args.case_timeout is not None else _default_case_timeout(plan.target, options),
+        max_in_flight=cluster_max_in_flight(args.max_in_flight, len(launched)),
+        case_timeout_sec=case_timeout,
         max_attempts=args.max_attempts,
         poll_interval_sec=args.cluster_poll_interval,
         log=lambda message: print(message, file=sys.stderr, flush=True),

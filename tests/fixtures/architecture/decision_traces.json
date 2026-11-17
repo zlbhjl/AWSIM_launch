@@ -10780,7 +10780,13 @@
     "waiting_samples": 0
    },
    "sample_count": 100,
-   "sufficient": true
+   "sufficient": true,
+   "value_replacement": {
+    "issued_samples": 100,
+    "max_issued_samples": 110,
+    "replaced_samples": 0,
+    "values": 100
+   }
   },
   "step_count": 100,
   "steps": [

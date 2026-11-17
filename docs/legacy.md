@@ -26,7 +26,10 @@ v2 では、出力先 (`--output`、`--dataset-csv`) と `--container-profile` �
 ## 実験の開始 (モード選択)
 
 ```bash
-# 【探索モード】空間全体から危険な境界線を自動探索させる場合（すべてコンテナで実行）
+# 【探索モード】危険な境界線を自動探索させる場合（すべてコンテナで実行）
+# 注意（2026-11-09）: explore は何も付けないと case kind の FOCUS_POINTS（uturn は衝突の領域の奥の 6 点）の
+# まわりからしか候補を引かず、各点を 10 回ずつ繰り返す。入力の範囲全体を探すには、v2 の司令塔
+# （run_orchestrator_cluster_v2.py / apps.cli.orchestrator_main）に --no-focus-points を付ける
 python3 master_orchestrator.py --type uturn --mode explore
 
 # 【検証】デフォルト(CVM)でAI探索を開始する場合

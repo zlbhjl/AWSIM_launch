@@ -17,6 +17,11 @@ class ReplayCsvStrategyConfig:
     target: str = "awsim"
     reason_pattern: str = "BINOMIAL_CI:"
     expected_count: int | None = None
+    # Runs of every eligible row (same inputs). Cases go round-robin: repeat 1 of every row, then repeat 2, ...
+    repeats: int = 1
+    # (source loop, repeat) pairs already recorded; resuming skips them.
+    completed_runs: frozenset[tuple[int, int]] = field(default_factory=frozenset)
+    # Single-run form of completed_runs (repeat 1), kept for existing callers.
     completed_source_loop_nums: frozenset[int] = field(default_factory=frozenset)
 
 
@@ -33,13 +38,17 @@ class ReplayCsvStrategy:
                 "replay CSV eligible row count mismatch: "
                 f"expected {config.expected_count}, found {self.eligible_count}"
             )
+        if int(config.repeats) <= 0:
+            raise ValueError("replay repeats must be a positive integer")
+        completed = set(config.completed_runs) | {(int(loop), 1) for loop in config.completed_source_loop_nums}
         self._pending_cases = [
-            case
+            self._repeat_case(case, repeat)
+            for repeat in range(1, int(config.repeats) + 1)
             for case in self._cases
-            if int(case.meta["replay_source_loop_num"])
-            not in config.completed_source_loop_nums
+            if (int(case.meta["replay_source_loop_num"]), repeat) not in completed
         ]
-        self.skipped_completed_count = self.eligible_count - len(self._pending_cases)
+        self.scheduled_runs = self.eligible_count * int(config.repeats)
+        self.skipped_completed_count = self.scheduled_runs - len(self._pending_cases)
         self._index = 0
 
     def next_test_case(self) -> TestCase | None:
@@ -48,6 +57,19 @@ class ReplayCsvStrategy:
         test_case = self._pending_cases[self._index]
         self._index += 1
         return test_case
+
+    def _repeat_case(self, case: TestCase, repeat: int) -> TestCase:
+        if int(self.config.repeats) == 1:
+            return case
+        return TestCase(
+            case_id=f"{case.case_id}_repeat_{repeat}",
+            target=case.target,
+            case_kind=case.case_kind,
+            input=dict(case.input),
+            tags=[*case.tags, "replay_repeat"],
+            reason=f"{case.reason} repeat={repeat}/{self.config.repeats}",
+            meta={**case.meta, "replay_repeat_index": repeat},
+        )
 
     def _load_cases(self) -> list[TestCase]:
         if not self.source_csv.is_file():
@@ -184,6 +206,8 @@ class ReplayCsvStrategy:
         return {
             "source_csv": str(self.source_csv),
             "eligible_count": self.eligible_count,
+            "repeats": int(self.config.repeats),
+            "scheduled_runs": self.scheduled_runs,
             "skipped_completed_count": self.skipped_completed_count,
         }
 

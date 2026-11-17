@@ -21,6 +21,22 @@ The experiments drive the production stopping logic, not a re-implementation:
   (Wilson), IS normal approximation, and the bounded Hoeffding and empirical
   Bernstein intervals when Q has a weight bound.
 
+The ``dkw_runner_simul_*`` scenarios run ``--dkw-simultaneous``: several metrics
+are evaluated together, each at confidence 1 - delta/k (Bonferroni; in the
+sequential mode 1 - delta/(2^s k) at stage s). A run is correct only when every
+interval contains its true 5% quantile. DKW intervals are conservative, so
+coverage alone cannot tell whether the budget was split; each run therefore
+also recomputes every interval independently from the samples the stage used
+(``computation_match``) and records whether the uncorrected interval
+(budget not split) would differ (``uncorrected_differs``).
+
+The ``dkw_cdf_band_*`` scenarios check the whole distribution-function band
+that ``evaluation.dkw.calculate_dkw_bounds`` builds (the band itself, not a
+quantile read from it): a run is correct when the true CDF of Exponential(1)
+lies inside the band everywhere. The check is recomputed independently as the
+Kolmogorov-Smirnov statistic D_n <= epsilon (``computation_match``), and epsilon
+is compared with sqrt(ln(2k/delta)/(2n)).
+
 Only the dataset storage is replaced with an in-memory table, and each result is
 appended before the next decision. This is identical to running the CLI with
 ``--queue-high-water 1`` (checked for several seeds). By default the CLI keeps
@@ -55,9 +71,10 @@ from pathlib import Path
 import pandas as pd
 import yaml
 from scipy.stats import beta as beta_distribution
+from scipy.stats import kstest
 
 from contracts.execution import TestCase
-from evaluation.dkw import DKWService
+from evaluation.dkw import DKWService, calculate_dkw_bounds
 from orchestration.dkw_mode import DKWModeRunner, DKWModeState
 from orchestration.orchestrator import Orchestrator, OrchestratorConfig
 from orchestration.seeding import INPUT_STREAM, derive_seed
@@ -79,6 +96,37 @@ DKW_QUANTILE = 0.05  # q used by every DKW request in the framework
 OU_MODEL_A = {"theta": 1.0, "sigma": 1.0, "dt_sec": 0.01, "horizon_sec": 1.0, "threshold_sd": 3.0, "side": "upper"}
 INTERVAL_TYPES = ("mc_wilson", "is_normal", "is_hoeffding", "is_bernstein")
 UNIFORM_INPUTS = {name: {"distribution": "uniform", "min": 0.0, "max": 1.0} for name in INPUT_NAMES}
+# Metrics derived from the bernoulli outcomes for the simultaneous DKW scenarios:
+# t^2 is a monotone function of time_to_failure, i.e. completely dependent on it.
+DERIVED_METRICS: dict[str, Callable[[Mapping[str, object]], float]] = {
+    "time_to_failure_squared": lambda row: float(row["time_to_failure"]) ** 2,
+}
+
+
+def dkw_metric_quantile(metric: str, parameters: BernoulliParameters, q: float) -> float:
+    """Exact q-quantile of a metric of the bernoulli target."""
+    if metric == "time_to_failure":
+        return time_to_failure_quantile(parameters, q)
+    if metric == "time_to_failure_squared":
+        return time_to_failure_quantile(parameters, q) ** 2
+    if metric == "score":
+        return float(beta_distribution.ppf(q, parameters.score_alpha, parameters.score_beta))
+    raise ValueError(f"no exact quantile for metric {metric}")
+
+
+def independent_dkw_quantile_interval(values: Sequence[float], q: float, delta: float, lower_support: float) -> list[float]:
+    """DKW interval for the q-quantile, written separately from evaluation.stopping_rules (used as reference).
+
+    The band |F_n - F| <= eps, eps = sqrt(ln(2/delta)/(2n)), puts the q-quantile between the
+    order statistics of ranks ceil(n(q - eps)) and ceil(n(q + eps)); ranks outside 1..n give the support.
+    """
+    ordered = sorted(float(value) for value in values)
+    n = len(ordered)
+    eps = math.sqrt(math.log(2.0 / delta) / (2.0 * n))
+    low_rank, high_rank = math.ceil(n * (q - eps)), math.ceil(n * (q + eps))
+    low = ordered[low_rank - 1] if low_rank >= 1 else lower_support
+    high = ordered[high_rank - 1] if high_rank <= n else math.inf
+    return [low, high]
 
 
 @dataclass(frozen=True)
@@ -234,6 +282,40 @@ SCENARIOS: tuple[Scenario, ...] = (
         {"stopping_rule": "ebstop_anytime", "ebstop_epsilon": 0.1, "ebstop_value_range": (0.0, 1.0),
          "ebstop_confidence": 0.95, "max_samples": 20000},
     ),
+    # --dkw-simultaneous (Bonferroni over metrics) through DKWModeRunner. 5% quantiles of
+    # Exponential(1) (time_to_failure), Beta(2,5) (score, independent of it) and t^2 (dependent).
+    *(
+        Scenario(
+            f"dkw_runner_simul_{kind}_{label}", "dkw_runner", mode,
+            f"DKWModeRunner --mode {mode} --dkw-simultaneous, metrics {'+'.join(metrics)} ({label}); "
+            + ("one evaluation at n=2000" if mode == "dkw_fixed" else "stages n=50 s^2, budget delta/(2^s k), stop at width 0.15")
+            + "; correct = every interval contains its true 5% quantile",
+            {"rate": 1.0, "score_alpha": 2.0, "score_beta": 5.0},
+            {"total_delta": 0.05, "target_epsilon": 10.0 if mode == "dkw_fixed" else 0.15, "base_samples": 50,
+             "max_samples": 2000 if mode == "dkw_fixed" else 5000, "simultaneous": True, "metrics": metrics},
+        )
+        for kind, mode in (("fixed_n2000", "dkw_fixed"), ("seq_eps0.15", "dkw"))
+        for label, metrics in (
+            ("indep_k2", ("time_to_failure", "score")),
+            ("dep_k2", ("time_to_failure", "time_to_failure_squared")),
+            ("mixed_k3", ("time_to_failure", "score", "time_to_failure_squared")),
+        )
+    ),
+    # The whole DKW band of the distribution function (evaluation.dkw.calculate_dkw_bounds), at the
+    # sample sizes of the AWSIM runs that report a band (paper171 E1s and E1).
+    *(
+        Scenario(
+            f"dkw_cdf_band_n{n}_k{k}", "cdf_band", "cdf_band",
+            f"DKW band of the whole CDF of Exponential(1), n={n}, budget 0.05/{k} ({purpose}); "
+            "correct = the true CDF lies inside the band everywhere",
+            {"rate": 1.0}, {"n": n, "k": k, "delta": 0.05},
+        )
+        for n, k, purpose in (
+            (4612, 1, "e1s_dkw, first 4,612 successes"),
+            (4700, 1, "e1s_dkw, all 4,700 issued samples"),
+            (5985, 3, "E1, one of 3 simultaneous conclusions"),
+        )
+    ),
     # Exploration data: rows drawn with u_time = v**2 (v uniform), concentrated on short
     # times to failure, like boundary-seeking exploration. Without --dkw-pure-smc the
     # DKW runner reuses them (sequential: with KDE weights; fixed: unweighted).
@@ -349,10 +431,11 @@ def run_iid_once(scenario: Scenario, seed: int, workdir: Path) -> dict[str, obje
 
 
 class _LastDKWRecord:
-    """History repository stub that keeps the last DKW evaluation."""
+    """History repository stub that keeps the last DKW evaluation (and the last batch of a simultaneous one)."""
 
     def __init__(self) -> None:
         self.last: dict[str, object] | None = None
+        self.last_batch: list[dict[str, object]] = []
 
     def append_dkw_record(self, record: Mapping[str, object]) -> None:
         self.last = dict(record)
@@ -360,23 +443,33 @@ class _LastDKWRecord:
     def append_dkw_records(self, records: Sequence[Mapping[str, object]]) -> None:
         for record in records:
             self.append_dkw_record(record)
+        self.last_batch = [dict(record) for record in records]
+
+
+def _with_derived(row: dict[str, object], metrics: Sequence[str]) -> dict[str, object]:
+    for metric in metrics:
+        if metric in DERIVED_METRICS and row.get("status") == "success":
+            row[metric] = DERIVED_METRICS[metric](row)
+    return row
 
 
 def run_dkw_runner_once(scenario: Scenario, seed: int, workdir: Path) -> dict[str, object]:
     """Run one experiment through DKWModeRunner, as AWSIM and PRISM do."""
     del workdir
     options = dict(scenario.config)
+    metrics = [str(metric) for metric in options.get("metrics", ["time_to_failure"])]
+    simultaneous = bool(options.get("simultaneous", False))
     history = _LastDKWRecord()
     runner = DKWModeRunner.from_runtime_config(
         param_names=list(INPUT_NAMES),
-        target_metric="time_to_failure",
-        target_metrics=["time_to_failure"],
+        target_metric=metrics[0],
+        target_metrics=metrics,
         total_delta=float(options["total_delta"]),
         target_epsilon=float(options["target_epsilon"]),
         base_samples=int(options["base_samples"]),
         region="custom",
         pure_smc=bool(options.get("pure_smc", True)),
-        simultaneous=False,
+        simultaneous=simultaneous,
         max_samples=int(options["max_samples"]),
         dkw_service=DKWService(feature_names=list(INPUT_NAMES)),
         statistical_history_repository=history,
@@ -388,7 +481,7 @@ def run_dkw_runner_once(scenario: Scenario, seed: int, workdir: Path) -> dict[st
     for index in range(int(options.get("exploration_rows", 0))):
         inputs = {name: exploration_rng.random() for name in INPUT_NAMES}
         inputs["u_time"] = inputs["u_time"] ** 2
-        dataset.append({**inputs, **_evaluate_case(inputs, scenario.parameters),
+        dataset.append({**inputs, **_with_derived(_evaluate_case(inputs, scenario.parameters), metrics),
                         "reason": f"EXPLORATION: boundary search ({index + 1})", "loop_num": index + 1})
 
     def random_point(index: int) -> dict[str, object]:
@@ -402,7 +495,10 @@ def run_dkw_runner_once(scenario: Scenario, seed: int, workdir: Path) -> dict[st
             stop_reason = str(payload.get("reason", ""))
             break
         inputs = {name: payload[name] for name in INPUT_NAMES}
-        dataset.append({**inputs, **_evaluate_case(inputs, scenario.parameters), "reason": payload["reason"]})
+        dataset.append({**inputs, **_with_derived(_evaluate_case(inputs, scenario.parameters), metrics),
+                        "reason": payload["reason"]})
+    if simultaneous:
+        return _simultaneous_result(scenario, options, metrics, history, dataset, stop_reason)
     last = history.last or {}
     interval = (
         [last["lower_bound"], last["upper_bound"]]
@@ -416,6 +512,95 @@ def run_dkw_runner_once(scenario: Scenario, seed: int, workdir: Path) -> dict[st
         "interval": interval,
         "verdict": None,
         "next_action": None,
+    }
+
+
+def _simultaneous_result(
+    scenario: Scenario,
+    options: Mapping[str, object],
+    metrics: Sequence[str],
+    history: _LastDKWRecord,
+    dataset: InMemoryDataset,
+    stop_reason: str,
+) -> dict[str, object]:
+    """Intervals of a --dkw-simultaneous run, with an independent recomputation of each."""
+    batch = {str(record["metric"]): record for record in history.last_batch}
+    intervals = {
+        metric: [batch[metric]["lower_bound"], batch[metric]["upper_bound"]] if metric in batch else None
+        for metric in metrics
+    }
+    smc_rows = [row for row in dataset._rows if "SMC" in str(row.get("reason", "")) and row.get("status") == "success"]
+    total_delta, k = float(options["total_delta"]), len(metrics)
+    if scenario.mode == "dkw":
+        stage = int(next(iter(batch.values()))["stage"]) if batch else 0
+        size = min(int(options["base_samples"]) * stage**2, int(options["max_samples"]))
+        used, budget = smc_rows[:size], total_delta / 2**stage
+    else:
+        stage, used, budget = 0, smc_rows, total_delta
+    match, differs = bool(batch) and len(batch) == k, False
+    for metric in metrics:
+        values = [row[metric] for row in used]
+        expected = independent_dkw_quantile_interval(values, DKW_QUANTILE, budget / k, 0.0)
+        uncorrected = independent_dkw_quantile_interval(values, DKW_QUANTILE, budget, 0.0)
+        got = intervals.get(metric)
+        match = match and got is not None and all(
+            math.isclose(float(a), float(b), rel_tol=1e-12, abs_tol=1e-12) or (math.isinf(a) and math.isinf(b))
+            for a, b in zip(got, expected)
+        )
+        differs = differs or uncorrected != expected
+    result: dict[str, object] = {
+        "sample_count": len(dataset._rows) - int(options.get("exploration_rows", 0)),
+        "stop_reason": stop_reason,
+        "estimate": None,
+        "interval": intervals.get(metrics[0]),
+        "verdict": None,
+        "next_action": None,
+        "stage": stage,
+        "used_samples": len(used),
+        "computation_match": match,
+        "uncorrected_differs": differs,
+    }
+    for metric in metrics:
+        result[f"interval_{metric}"] = intervals.get(metric)
+    return result
+
+
+def run_cdf_band_once(scenario: Scenario, seed: int, workdir: Path) -> dict[str, object]:
+    """Draw n samples of the bernoulli target and build the DKW band of time_to_failure at delta/k."""
+    del workdir
+    options = dict(scenario.config)
+    n, k, delta = int(options["n"]), int(options.get("k", 1)), float(options.get("delta", 0.05))
+    rng = random.Random(derive_seed(int(seed), 0, INPUT_STREAM))
+    rows = []
+    for _ in range(n):
+        inputs = {name: rng.random() for name in INPUT_NAMES}
+        rows.append({**inputs, **_evaluate_case(inputs, scenario.parameters)})
+    bounds = calculate_dkw_bounds(pd.DataFrame(rows), target_column="time_to_failure", delta=delta / k,
+                                  minimum_value=0.0)
+    rate = float(scenario.parameters.get("rate", 1.0))
+    truth_cdf = [1.0 - math.exp(-rate * float(x)) for x in bounds["x"]]
+    lower, upper = list(bounds["lower_bound"]), list(bounds["upper_bound"])
+    epsilon = float(bounds["delta_margin"])
+    # Between consecutive order statistics the band is constant, and the true CDF is continuous and
+    # increasing, so it stays inside the band iff F(x_i) >= lower_i and F(x_i) <= upper_{i-1} (upper_0 = epsilon).
+    previous_upper = [min(epsilon, 1.0)] + upper[:-1]
+    inside = all(f >= low - 1e-15 for f, low in zip(truth_cdf, lower)) and all(
+        f <= high + 1e-15 for f, high in zip(truth_cdf, previous_upper)
+    )
+    values = [float(row["time_to_failure"]) for row in rows]
+    statistic = float(kstest(values, "expon", args=(0.0, 1.0 / rate)).statistic)
+    return {
+        "sample_count": n,
+        "stop_reason": "fixed",
+        "estimate": statistic,
+        "interval": None,
+        "verdict": None,
+        "next_action": None,
+        "epsilon": epsilon,
+        "epsilon_expected": math.sqrt(math.log(2.0 * k / delta) / (2.0 * n)),
+        "ks_statistic": statistic,
+        "band_inside": inside,
+        "computation_match": inside == (statistic <= epsilon),
     }
 
 
@@ -529,6 +714,7 @@ ENGINES: dict[str, Callable[[Scenario, int, Path], dict[str, object]]] = {
     "iid": run_iid_once,
     "dkw_runner": run_dkw_runner_once,
     "importance_fixed": run_importance_fixed_once,
+    "cdf_band": run_cdf_band_once,
 }
 
 
@@ -546,6 +732,18 @@ def judge(scenario: Scenario, result: Mapping[str, object]) -> dict[str, object]
         return verdicts
     parameters = BernoulliParameters(**{key: float(value) for key, value in scenario.parameters.items()})
     interval = result.get("interval")
+    if scenario.mode == "cdf_band":
+        return {"truth": 0.0, "correct": bool(result["band_inside"])}
+    if scenario.config.get("simultaneous"):
+        verdicts = {}
+        for metric in scenario.config["metrics"]:
+            truth_m = dkw_metric_quantile(str(metric), parameters, DKW_QUANTILE)
+            got = result.get(f"interval_{metric}")
+            verdicts[f"truth_{metric}"] = truth_m
+            verdicts[f"correct_{metric}"] = got is not None and got[0] <= truth_m <= got[1]
+        first = str(scenario.config["metrics"][0])
+        return {"truth": verdicts[f"truth_{first}"], **verdicts,
+                "correct": all(verdicts[f"correct_{m}"] for m in scenario.config["metrics"])}
     if scenario.mode == "binomial_ci":
         truth = failure_probability(parameters)
         correct = interval is not None and interval[0] <= truth <= interval[1]
@@ -606,6 +804,20 @@ def summarize(scenarios: Sequence[Scenario], runs: Sequence[Mapping[str, object]
         }
         if scenario.mode == "importance_probability":
             entry.update(_importance_summary(rows, float(entry["truth"])))
+        if scenario.config.get("simultaneous"):
+            entry["metrics"] = list(scenario.config["metrics"])
+            entry["per_metric_coverage"] = {
+                str(m): float(rows[f"correct_{m}"].astype(bool).mean()) for m in scenario.config["metrics"]
+            }
+            entry["computation_match_rate"] = float(rows["computation_match"].astype(bool).mean())
+            entry["uncorrected_differs_rate"] = float(rows["uncorrected_differs"].astype(bool).mean())
+            entry["mean_used_samples"] = float(rows["used_samples"].mean())
+        if scenario.mode == "cdf_band":
+            entry["computation_match_rate"] = float(rows["computation_match"].astype(bool).mean())
+            entry["epsilon"] = float(rows["epsilon"].iloc[0])
+            entry["epsilon_expected"] = float(rows["epsilon_expected"].iloc[0])
+            entry["mean_ks_statistic"] = float(rows["ks_statistic"].mean())
+            entry["ks_statistic_q95"] = float(rows["ks_statistic"].quantile(0.95))
         if scenario.mode == "sprt":
             entry["undecided_rate"] = float(rows["verdict"].isin(["continue"]).mean() + rows["verdict"].isna().mean())
         summary.append(entry)

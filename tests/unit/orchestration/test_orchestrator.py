@@ -441,6 +441,7 @@ def test_orchestrator_builds_active_strategy_with_runtime_dataset_paths(
             binomial_confidence=0.9,
             binomial_target_width=0.05,
             binomial_min_samples=40,
+            sampling_seed=20261101,
         )
     )
 
@@ -460,6 +461,7 @@ def test_orchestrator_builds_active_strategy_with_runtime_dataset_paths(
     assert kwargs["binomial_confidence"] == 0.9
     assert kwargs["binomial_target_width"] == 0.05
     assert kwargs["binomial_min_samples"] == 40
+    assert kwargs["random_seed"] == 20261101
     assert str(repository.dataset_csv) == str(dataset_csv.resolve())
     assert str(repository.base_csv).endswith("custom_dataset_base.csv")
     assert str(history_repository.traces_dir) == str(dataset_csv.resolve().parent)
@@ -1348,3 +1350,30 @@ def test_no_cases_are_issued_after_the_stop_signal() -> None:
     assert summary["stop_reason"] == "Target Reached"
     assert summary["queue_size"] == 0
     assert strategy.index == 6  # only the first fill
+
+
+@pytest.mark.parametrize(("config_seed", "expected"), [(None, 42), (20261201, 20261201)])
+def test_gp_exploration_draws_with_the_configured_seed(monkeypatch, tmp_path, config_seed, expected) -> None:
+    # Separate exploration runs (E2 of docs/awsim_paper_experiment_plan.md) must not share their random draws.
+    import orchestration.exploration.builder as exploration_builder
+
+    captured: dict[str, object] = {}
+
+    class FakeStrategist:
+        def __init__(self, **kwargs):
+            captured.update(kwargs)
+
+    monkeypatch.setattr(exploration_builder.importlib, "import_module", lambda name: object())
+    extra = {} if config_seed is None else {"sampling_seed": config_seed}
+    config = OrchestratorConfig(
+        output=str(tmp_path / "records.jsonl"),
+        dataset_csv=str(tmp_path / "dataset.csv"),
+        run_mode="explore",
+        config_module="targets.awsim.case_kinds.uturn",
+        max_samples=10,
+        **extra,
+    )
+
+    exploration_builder.build_gp_exploration_strategy(Orchestrator(), config, strategist_class=FakeStrategist)
+
+    assert captured["random_seed"] == expected

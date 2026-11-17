@@ -26,6 +26,8 @@ class AWSIMPlugin:
     exclusive_options = (
         (("headless",), "--headless is only supported for target=awsim"),
         (("fresh_infra_per_sample",), "--fresh-infra-per-sample is only supported for target=awsim"),
+        (("record_gpu",), "--record-gpu is only supported for target=awsim"),
+        (("record_system",), "--record-system is only supported for target=awsim"),
         (("replay_csv",), "--replay-csv is only supported for target=awsim"),
         (
             ("scenario_type", "simulation_output_dir", "expected_trace_path", "local_loop_num",
@@ -40,6 +42,7 @@ class AWSIMPlugin:
         "replay_source_collision",
         "replay_source_reason",
         "replay_source_csv",
+        "replay_repeat_index",
     )
 
     def default_config_module(self, case_kind: str) -> str:
@@ -174,6 +177,8 @@ class AWSIMPlugin:
                 refresh_probe_stability_checks=3,
                 probe_stability_interval_sec=1.0,
                 max_refresh_probe_retries=1,
+                record_gpu=bool(getattr(args, "record_gpu", False)),
+                record_system=bool(getattr(args, "record_system", False)),
             )
         )
         interpreter = ResultInterpreter(

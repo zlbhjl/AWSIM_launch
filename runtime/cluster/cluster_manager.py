@@ -33,6 +33,9 @@ class ClusterLaunchConfig:
     headless: bool = False
     # Workers start a fresh simulation world for every case (importance sampling).
     fresh_infra_per_sample: bool = False
+    # Workers record the GPU state during every case (<trace>_gpu.csv).
+    record_gpu: bool = False
+    record_system: bool = False
     with_host_worker: bool = False
     refresh_interval: int | None = 10
     restart_on_refresh: bool = True
@@ -323,6 +326,10 @@ class ClusterManager:
             worker_argv.append("--headless")
         if config.fresh_infra_per_sample:
             worker_argv.append("--fresh-infra-per-sample")
+        if config.record_gpu:
+            worker_argv.append("--record-gpu")
+        if config.record_system:
+            worker_argv.append("--record-system")
         if config.shared_store_actor_name:
             worker_argv.extend(
                 [

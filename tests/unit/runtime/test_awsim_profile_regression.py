@@ -37,6 +37,21 @@ EXPECTED_PROFILES = {
             "{host_home}/autoware_map:{workspace}/autoware_map",
         ),
     },
+    "autoware0412_bridge": {
+        "image": "autoware_internal:2026-0412-bridge",
+        "docker_user": None,
+        "network_mode": "bridge",
+        "privileged": False,
+        "start_ray_worker_node": False,
+        "add_host_gateway": True,
+        "required_mounts": (
+            "{host_home}/aw-cheaker:{workspace}/aw-cheaker",
+            "{host_home}/AWSIMScriptPy:{workspace}/AWSIMScriptPy",
+            "{host_home}/AW-Runtime-Monitor:{workspace}/AW-Runtime-Monitor",
+            "{host_home}/autoware_map:{workspace}/autoware_map",
+            "{host_home}/cyclonedds.xml:{workspace}/cyclonedds.xml:ro",
+        ),
+    },
     "autoware180": {
         "image": "autoware_internal:2026-1.8.0-awsim-expmods-v1",
         "docker_user": "root",
@@ -128,6 +143,36 @@ def test_autoware190_differs_from_autoware180_only_by_image_runtime_and_dds_env(
         for mount in reference.mounts
     )
     assert "{host_home}/cyclonedds.xml:{workspace}/cyclonedds.xml:ro" in profile.mounts
+    assert dict(profile.env) == {
+        **dict(reference.env),
+        "RMW_IMPLEMENTATION": "rmw_cyclonedds_cpp",
+        "CYCLONEDDS_URI": "/home/passd/cyclonedds.xml",
+    }
+
+
+def test_autoware0412_bridge_differs_from_autoware171_only_by_image_and_dds_env() -> None:
+    # The old-environment image must not run with legacy's host network (campus storm-control incident):
+    # network, security, mounts and bootstrap are those of the 1.7.1 bridge profile.
+    reference = resolve_container_launch_profile("autoware171")
+    profile = resolve_container_launch_profile("autoware0412_bridge")
+
+    assert reference is not None and profile is not None
+    for field in (
+        "target",
+        "docker_user",
+        "network_mode",
+        "privileged",
+        "start_ray_worker_node",
+        "add_host_gateway",
+        "mounts",
+        "docker_run_args",
+        "bash_args",
+        "bootstrap_apt_packages",
+        "bootstrap_pip_packages",
+        "worker_env",
+    ):
+        assert getattr(profile, field) == getattr(reference, field), field
+    assert profile.image != reference.image
     assert dict(profile.env) == {
         **dict(reference.env),
         "RMW_IMPLEMENTATION": "rmw_cyclonedds_cpp",

@@ -71,7 +71,7 @@ python3 -m apps.cli.dynamics_importance_main \
 
 比較器は `target`、`case_kind`、`target_measure_id` の一致を検査するため、異なる対象やPを誤って比較しません。`comparison.json` には二つの目的の区間を分けて保存します。
 
-- `diagnostic`: Q候補の効率比較用。重点推定の正規近似区間幅、ESS、複数seedでの推定値のばらつきを見る。事象を1件も観測しない場合は区間を出さず `information: insufficient` とする。
+- `diagnostic`: Q候補の効率比較用。重点推定の正規近似区間幅、ESS、複数seedでの推定値のばらつきを見る。事象を1件も観測しない場合と、全ての標本の寄与が等しく標本の分散が0の場合（例：二値の対象で全標本が事象）は、区間を出さず `information: insufficient` とする（後者は 2026-11-17 から。下の「8.」）。
 - `guarantee`: 重み上限を用いた固定時点のHoeffding区間と経験的Bernstein区間。採用後の固定Qについて、区間が真値を含むかを確認するためだけに使う。`comparable` は互換のために残した `guarantee.hoeffding` と同じ内容。
 
 重み上限が大きいQは保証用の区間では不利に見え、稀な事象では現実的なNで区間幅が対象確率より桁違いに広くなるため、**Q候補の順位付けに `guarantee` / `comparable` の区間幅は使いません**。
@@ -142,6 +142,36 @@ python3 -m tools.validation.is_tuning fix \
 - 登録モデルは `ou_scalar`（スカラー OU）、`ou_augmented`（状態を拡大した OU、ノイズは 1 本）、`nonlinear2d`（非線形のドリフトと状態依存の拡散）、`uturn` です。U ターンも v2 プランなら同じ Q を使えます（Q = P なら従来の判定と一致します）。
 - `--artifacts summary` は、軌道をファイルに書かずにメモリ内で判定し、判定した記録だけを保存します。
 - 真の値が分からないモデルは、`tools.validation.compare_to_reference` で、独立な参照推定と比べます。
+
+### 8. 正解が分かる対象での検証で見つけて直した問題（2026-11-17）
+
+正解が式で分かる対象（有限二状態 `targets/two_state`、既知の領域 `targets/known_region`）で、共通の統計評価を独立計算・正確計算と比べました
+（`tools/validation/ch6_pending/`、結果は [validation/coverage.md](validation/coverage.md) の「正解が分かる対象での追加検証」、
+個票は [results/validation/](../results/validation/)）。その照合で、共通の重点サンプリングの評価に次の 2 つの問題が見つかり、直しました。
+
+1. **自己正規化 IS の推定値が丸めで 1 を超え、区間が失われていた。**
+   - 起きていたこと：正規化した重みを 1 つずつ丸めてから足していたため、全標本が事象（k = N）のとき、推定値が 1.0000000000000007 になっていた。
+     その結果、正規近似の区間が [0, 1] の外に出て、区間なしになっていた。
+   - 直した内容：推定値を「重み × 値の和 ÷ 重みの和」の 1 回の割り算で計算する形に変えた。この形では分子が分母を超えないので、
+     推定値は常に [0, 1] に入る（全標本が事象なら正確に 1）。
+   - 確認：無作為な重みの試験で、直す前の形は 3,733 回 [0, 1] の外に出て、直した後は 0 回だった。
+   - 影響：通常 IS（PRISM・SDE・AWSIM の既定）は無関係。
+2. **全ての寄与が等しいとき、幅 0 の正規近似区間を出していた。**
+   - 起きていたこと：通常 IS は、全ての寄与が等しいと標本の分散が 0 になり、幅 0 の区間を出していた。
+     そのため `--stop-mode importance_width`（正規近似の区間幅で止める方式）は、二値の対象で最初の 2 標本がどちらも事象だと、n = 2 で止まっていた。
+     p = 0.01、q = 0.1 の検証では、2,000 回中 13 回がこれに当たり、いずれも真値を含んでいなかった。
+     自己正規化 IS も、全標本が事象のときに幅 0 の区間 (1, 1) を出していた。
+   - 直した内容：分散 0 は、事象がない場合と同じく誤差について情報がない状態である。そこで、通常 IS と自己正規化 IS の両方で、
+     点推定だけを出し、区間は出さない（`information: insufficient`）ことにした。幅で止める方式は、区間がないので標本を集め続ける。
+     停止の規則そのものは変えていない。逐次の幅の規則は、分散の過小評価で止まってはならない。Glynn と Whitt（1992）が幅に正の項を
+     足すのもこのためである。
+   - 確認：同じ種で実行し直すと、変わったのはこの 13 回だけで、すべて 108〜180 標本まで進んで真値を含んだ。
+   - 影響：重みが連続な対象（AWSIM・SDE）では、寄与が全て等しくなるのは事象がない場合だけで、その場合はもともと区間を出していなかった。
+
+**`importance_width` の使い方の注意。** 直した後も、この方式の停止時の被覆率は 74.4% で、名目の 95% を下回ります（p = 0.01、q = 0.1、全幅 0.01）。
+推定値が真値より小さい回は分散も小さく見積もられ、早く止まるためです。標本の分散で幅を決めて逐次に止める方式は漸近的にしか保証されず、
+有限標本では被覆率が下がることが知られています（Chow and Robbins 1965、Glynn and Whitt 1992、Singham and Schruben 2012。
+書誌は coverage.md の参考文献）。保証が必要な場合は `--stop-mode weighted_sequential`（重み上限を使う逐次判定）を使います。
 
 ---
 
@@ -242,8 +272,9 @@ The comparator checks that `target`, `case_kind`, and `target_measure_id` match,
 compared by mistake. `comparison.json` stores intervals for two purposes separately.
 
 - `diagnostic`: for comparing the efficiency of candidate Qs. Look at the normal-approximation interval width of the importance
-  estimate, the ESS, and the spread of estimates over several seeds. If no event is observed, no interval is reported and
-  `information` is `insufficient`.
+  estimate, the ESS, and the spread of estimates over several seeds. If no event is observed, or every sample contributes the same
+  value (zero sample variance, e.g. every sample of a two-valued target is an event), no interval is reported and `information` is
+  `insufficient` (the latter since 2026-11-17; see 8. below).
 - `guarantee`: fixed-time Hoeffding and empirical Bernstein intervals using the weight bound. Used for a fixed Q once it is adopted,
   only to check that the interval contains the true value. `comparable` is kept for compatibility and equals `guarantee.hoeffding`.
 
@@ -329,3 +360,37 @@ python3 -m tools.validation.is_tuning fix \
   reproduces the existing result).
 - `--artifacts summary` judges trajectories in memory without writing them and stores only the judged records.
 - Models without a known truth are compared with an independent reference by `tools.validation.compare_to_reference`.
+
+### 8. Problems found and fixed by checks on known-truth targets (2026-11-17)
+
+The shared statistical evaluation was compared with independent and exact calculations on targets whose truth has a formula
+(the finite two-state target `targets/two_state` and the known region `targets/known_region`; `tools/validation/ch6_pending/`).
+The results are in "Further validation on targets with a known truth" of [validation/coverage.md](validation/coverage.md), and the
+per-run files are in [results/validation/](../results/validation/). The comparison found two problems in the shared
+importance-sampling evaluation; both are fixed.
+
+1. **Rounding pushed the self-normalized IS estimate above 1 and lost the interval.**
+   - What happened: the normalized weights were rounded one by one before being summed. When every sample was an event (k = N),
+     the estimate became 1.0000000000000007. The normal-approximation interval then fell outside [0, 1], and no interval was reported.
+   - The fix: the estimate is now one division, (sum of weight × value) / (sum of weights). The numerator can no longer exceed the
+     denominator, so the estimate always stays in [0, 1] (exactly 1 when every sample is an event).
+   - Check: in a test with random weights, the old form left [0, 1] 3,733 times and the new form 0 times.
+   - Impact: ordinary IS (the default for PRISM, SDE and AWSIM) is not affected.
+2. **Equal contributions gave a zero-width normal-approximation interval.**
+   - What happened: when all contributions were equal, ordinary IS had a sample variance of 0 and reported a zero-width interval.
+     `--stop-mode importance_width` (stopping on the normal-approximation width) therefore stopped at n = 2 when the first two
+     samples of a two-valued target were both events. In the check with p = 0.01 and q = 0.1, 13 of 2,000 runs did so, and none of
+     them contained the truth. Self-normalized IS likewise reported the zero-width interval (1, 1) when every sample was an event.
+   - The fix: zero variance carries no information about the error, like no observed event. Both ordinary and self-normalized IS now
+     report the point estimate without an interval (`information: insufficient`), so a width stop keeps sampling. The stopping rule
+     itself is unchanged. A sequential width rule must not stop on an underestimated variance; Glynn and Whitt (1992) add a positive
+     term to the width for this reason.
+   - Check: rerun with the same seeds, only those 13 runs changed; they continued to 108–180 samples and all contained the truth.
+   - Impact: with continuous weights (AWSIM, SDE), all contributions are equal only when there is no event, and that case already
+     gave no interval.
+
+**A caveat for `importance_width`.** Even after the fix, its coverage at stop is 74.4%, below the nominal 95% (p = 0.01, q = 0.1,
+full width 0.01). Runs whose estimate is below the truth also have a smaller estimated variance and stop early. A sequential rule
+that sets the width from the sample variance has only an asymptotic guarantee, and its finite-sample coverage is known to fall
+(Chow and Robbins 1965; Glynn and Whitt 1992; Singham and Schruben 2012; references in coverage.md). When a guarantee is needed,
+use `--stop-mode weighted_sequential` (the sequential decision with a weight bound).

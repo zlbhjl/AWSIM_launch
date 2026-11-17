@@ -85,14 +85,15 @@ def test_large_log_weights_are_estimated_without_exponentiating_each_weight() ->
 
 
 def test_raw_estimate_above_one_is_kept_and_the_interval_is_marked() -> None:
-    records = [_record(1, log(4.0)), _record(1, log(4.0)), _record(1, log(4.0))]
+    # Unequal contributions: equal ones have zero variance and give no interval at all.
+    records = [_record(1, log(4.0)), _record(1, log(5.0)), _record(1, log(6.0))]
 
     result = calculate_standard_importance_sampling_interval(records, metric="c_failure")
 
-    assert result["estimate"] == pytest.approx(4.0)
+    assert result["estimate"] == pytest.approx(5.0)
     assert result["information"] == "outside_probability_range"
     assert result["lower_bound"] is None
-    assert result["raw_lower_bound"] == pytest.approx(4.0)
+    assert result["raw_lower_bound"] == pytest.approx(5.0 - 1.959963984540054 * (1.0 / 3.0) ** 0.5)
 
 
 def test_one_sample_has_no_normal_interval() -> None:

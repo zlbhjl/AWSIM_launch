@@ -128,7 +128,7 @@ def _statistical_method_and_metric(config: "OrchestratorConfig") -> tuple[str, s
             "binomial_ci": config.binomial_target,
             "sprt": config.sprt_target,
             "ebstop": profile.resolved_ebstop_metric if config.ebstop_target == "min_ttc" else config.ebstop_target,
-            "dkw": profile.dkw_metric,
+            "dkw": getattr(config, "dkw_target_metric", None) or profile.dkw_metric,
         }[method]
     return method, str(metric)
 
@@ -185,6 +185,7 @@ class OrchestratorConfig:
     replay_csv: str | None = None
     replay_reason_pattern: str = "BINOMIAL_CI:"
     replay_expected_count: int | None = None
+    replay_repeats: int = 1
     history_path: str | None = None
     dkw_bounds: dict[str, object] | None = None
     dkw_region: str = "custom"
@@ -193,6 +194,8 @@ class OrchestratorConfig:
     resume_from: str | None = None
     resume_current_only: bool = False
     max_samples: int | None = None
+    # DKW --stopping-rule on region sampling: issue cap when unresolved samples are replaced.
+    max_issued_samples: int | None = None
     scenario_type: str | None = None
     simulation_output_dir: str | None = None
     expected_trace_path: str | None = None
@@ -220,6 +223,8 @@ class OrchestratorConfig:
     ebstop_value_range: tuple[float, float] = (0.0, 10.0)
     ebstop_confidence: float = 0.95
     ebstop_max_samples: int = 2000
+    # Region sampling (AWSIM): overrides the case kind's dkw_target_metric when given.
+    dkw_target_metric: str | None = None
     prism_dkw_target_metric: str = "steps_to_failure_capped"
     prism_dkw_confidence: float = 0.95
     prism_dkw_target_epsilon: float = 0.15

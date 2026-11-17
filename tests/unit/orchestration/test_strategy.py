@@ -1328,3 +1328,76 @@ def test_active_learning_strategist_sync_dispatched_task_count_ignores_invalid_l
     payload = strategist.decide_next_target()
 
     assert "reason" in payload
+
+
+def _repeat_source(tmp_path: Path) -> Path:
+    source = tmp_path / "source.csv"
+    source.write_text(
+        "loop_num,status,reason,c_collision,dx0\n"
+        "10,success,BINOMIAL_CI_FIXED_STRICT: Sampling (1),0,12.5\n"
+        "20,success,STEP2: Boundary 0.5,1,15.0\n",
+        encoding="utf-8",
+    )
+    return source
+
+
+def test_replay_repeats_every_row_round_robin_with_the_same_inputs(tmp_path: Path) -> None:
+    # E3 of docs/awsim_paper_experiment_plan.md: the same input run again, spread over the run.
+    strategy = ReplayCsvStrategy(ReplayCsvStrategyConfig(
+        source_csv=_repeat_source(tmp_path), input_types={"dx0": 10.0}, reason_pattern="", repeats=3,
+    ))
+
+    cases = []
+    while (case := strategy.next_test_case()) is not None:
+        cases.append(case)
+
+    assert [(c.meta["replay_source_loop_num"], c.meta["replay_repeat_index"]) for c in cases] == [
+        (10, 1), (20, 1), (10, 2), (20, 2), (10, 3), (20, 3)]
+    assert len({c.case_id for c in cases}) == 6
+    assert {c.input["dx0"] for c in cases if c.meta["replay_source_loop_num"] == 10} == {12.5}
+    assert cases[2].reason.endswith("repeat=2/3")
+    assert strategy.describe_source()["scheduled_runs"] == 6
+
+
+def test_replay_repeats_resume_skips_the_recorded_runs(tmp_path: Path) -> None:
+    strategy = ReplayCsvStrategy(ReplayCsvStrategyConfig(
+        source_csv=_repeat_source(tmp_path), input_types={"dx0": 10.0}, reason_pattern="", repeats=2,
+        completed_runs=frozenset({(10, 1), (20, 1), (10, 2)}),
+    ))
+
+    case = strategy.next_test_case()
+
+    assert (case.meta["replay_source_loop_num"], case.meta["replay_repeat_index"]) == (20, 2)
+    assert strategy.next_test_case() is None
+    assert strategy.skipped_completed_count == 3
+
+
+def test_replay_with_one_repeat_keeps_the_single_run_cases(tmp_path: Path) -> None:
+    strategy = ReplayCsvStrategy(ReplayCsvStrategyConfig(
+        source_csv=_repeat_source(tmp_path), input_types={"dx0": 10.0}, reason_pattern="",
+    ))
+
+    case = strategy.next_test_case()
+
+    assert case.case_id == "uturn_replay_source_10"
+    assert "replay_repeat_index" not in case.meta
+
+
+def test_replay_repeats_must_be_positive(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="positive"):
+        ReplayCsvStrategy(ReplayCsvStrategyConfig(
+            source_csv=_repeat_source(tmp_path), input_types={"dx0": 10.0}, reason_pattern="", repeats=0,
+        ))
+
+
+def test_cluster_cli_takes_replay_repeats_and_fresh_infra() -> None:
+    from apps.cli import orchestrator_main
+
+    argv = ["--case-kind", "uturn", "--output", "o.jsonl", "--replay-csv", "s.csv", "--replay-repeats", "20",
+            "--replay-reason-pattern", "", "--fresh-infra-per-sample", "--run-id", "e3"]
+    args = orchestrator_main.build_parser().parse_args(argv)
+    config = orchestrator_main.build_orchestrator_config(orchestrator_main.normalize_args(args, argv=argv))
+
+    assert args.fresh_infra_per_sample is True
+    assert config.replay_repeats == 20
+    assert config.replay_reason_pattern == ""

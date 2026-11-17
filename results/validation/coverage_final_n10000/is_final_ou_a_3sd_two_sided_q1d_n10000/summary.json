@@ -1,0 +1,85 @@
+{
+  "reps": 2000,
+  "seed_base": 20270101,
+  "scenarios": [
+    {
+      "scenario": "is_final_ou_a_3sd_two_sided_q1d_n10000",
+      "engine": "importance_fixed",
+      "mode": "importance_probability",
+      "description": "Fixed final plan ou_a_3sd_two_sided_q1d.yaml (pilot-tuned Q), n=10000 ordinary + 10000 importance paths",
+      "reps": 2000,
+      "correct_rate": 0.9365,
+      "correct_rate_ci95": [
+        0.9249077447348574,
+        0.9467911577685408
+      ],
+      "nominal": 0.95,
+      "below_nominal": true,
+      "mean_sample_count": 10000.0,
+      "truth": 0.0026997960632601866,
+      "intervals": {
+        "mc_wilson": {
+          "coverage": 0.9495,
+          "coverage_ci95": [
+            0.9389741333719944,
+            0.9586815775186653
+          ],
+          "below_nominal": false,
+          "missing_rate": 0.0,
+          "mean_width": 0.0020581999365468368
+        },
+        "is_normal": {
+          "coverage": 0.9365,
+          "coverage_ci95": [
+            0.9249077447348574,
+            0.9467911577685408
+          ],
+          "below_nominal": true,
+          "missing_rate": 0.0,
+          "mean_width": 0.003029264781835243
+        },
+        "is_hoeffding": {
+          "coverage": 1.0,
+          "coverage_ci95": [
+            0.998157260206594,
+            1.0
+          ],
+          "below_nominal": false,
+          "missing_rate": 0.0,
+          "mean_width": 0.07061398776295992
+        },
+        "is_bernstein": {
+          "coverage": 1.0,
+          "coverage_ci95": [
+            0.998157260206594,
+            1.0
+          ],
+          "below_nominal": false,
+          "missing_rate": 0.0,
+          "mean_width": 0.011061713336972503
+        }
+      },
+      "estimators": {
+        "mc": {
+          "mean": 0.0026957000000000096,
+          "bias": -4.096063260186571e-06,
+          "std": 0.0005290665985798654,
+          "rmse": 0.0005289501750961332,
+          "relative_rmse": 0.1959222706834345,
+          "no_event_rate": 0.0,
+          "missing_rate": 0.0
+        },
+        "is": {
+          "mean": 0.002708911975928914,
+          "bias": 9.115912668732947e-06,
+          "std": 0.0008259327520817324,
+          "rmse": 0.0008257765608017757,
+          "relative_rmse": 0.3058662733971819,
+          "no_event_rate": 0.0,
+          "missing_rate": 0.0
+        }
+      },
+      "mean_seconds_per_path": 0.001980570176654106
+    }
+  ]
+}
