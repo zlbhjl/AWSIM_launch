@@ -15,6 +15,7 @@ from evaluation.dkw import (
     calculate_quantile_with_dkw as calculate_quantile_with_dkw_from_df,
     evaluate_and_summarize_dkw as evaluate_and_summarize_dkw_from_df,
     evaluate_and_summarize_dkw_multiple as evaluate_and_summarize_dkw_multiple_from_df,
+    resolve_kde_reference_bounds,
 )
 from evaluation.gp_boundary import (
     GPBoundaryModel,
@@ -60,6 +61,7 @@ class SafetyEstimator:
         # [汎用化] 入力パラメータ名を Config のキーから自動取得
         param_ranges = getattr(self.config, "PARAM_RANGES", {}) if self.config is not None else {}
         self.feature_names = list(param_ranges.keys())
+        self.param_ranges = dict(param_ranges)
 
     def load_dataset(self):
         """
@@ -166,7 +168,13 @@ class SafetyEstimator:
             region=region,
             use_kde_weighting=use_kde_weighting,
             feature_names=self.feature_names,
+            kde_reference_bounds=self._kde_reference(bounds, use_kde_weighting),
         )
+
+    def _kde_reference(self, bounds, use_kde_weighting):
+        if not use_kde_weighting:
+            return None
+        return resolve_kde_reference_bounds(self.feature_names, bounds, self.param_ranges)
         
     def calculate_quantile_with_dkw(self, target_column, q=0.05, delta=0.05, bounds=None, region="custom", df=None, use_kde_weighting=False):
         """
@@ -184,6 +192,7 @@ class SafetyEstimator:
             region=region,
             use_kde_weighting=use_kde_weighting,
             feature_names=self.feature_names,
+            kde_reference_bounds=self._kde_reference(bounds, use_kde_weighting),
         )
 
     def evaluate_and_summarize_dkw(self, target_column, df, q=0.05, delta=0.05, epsilon=0.15):
@@ -215,6 +224,7 @@ class SafetyEstimator:
             region=region,
             bounds=bounds,
             feature_names=self.feature_names,
+            kde_reference_bounds=self._kde_reference(bounds, use_kde_weighting),
         )
 
     def calculate_binomial_confidence_interval(

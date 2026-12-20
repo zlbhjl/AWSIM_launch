@@ -1,0 +1,43 @@
+{
+  "python": "3.12.10",
+  "numpy": "2.5.5",
+  "pandas": "2.3.3",
+  "scipy": "1.18.1",
+  "scikit_learn": "1.9.1",
+  "jobs": 12,
+  "replications": 100,
+  "seed_start": 42000,
+  "initial": 10,
+  "budget": 100,
+  "workers": 4,
+  "grid_size": 201,
+  "duration_conditions": [
+    "equal",
+    "independent",
+    "danger_slow"
+  ],
+  "regions": [
+    "circle",
+    "halfplane"
+  ],
+  "water_marks": [
+    0,
+    4
+  ],
+  "clock_step": 1,
+  "early_stop_uncertainty": 0,
+  "duration_seed_namespace": 20261204,
+  "selection_equality_tolerance": 1e-12,
+  "source_hashes_sha256": {
+    "orchestration/orchestrator.py": "356656e8b4e7129b5a362b1b9cfe1b28769d8f9981dc4ff219c22eecf6abaa24",
+    "orchestration/exploration/batch.py": "0c1be39c5aa7d17c5ad24ef3ccf2519422d49830baa2993c28518cfac38876aa",
+    "orchestration/exploration/active_learning.py": "00cb52d40b9deadc60e67ed07f9a6a00c75f42438b9014a9f76ecec2d616d530",
+    "orchestration/exploration/builder.py": "b6a73f719eced780921eb6f688396f2d1496d589589e4b40bd791417141c109c",
+    "runtime/cluster/ray_queue.py": "b073df4bdc70b623ecbc49dedd76ec48256fbcd30044db253296ea0f48ed9720",
+    "evaluation/gp_boundary.py": "fed9f2d2123f9b88478502a5e598b239db198d1233d51ff13b30acaf6ed0df2d",
+    "targets/known_region/settings.py": "963457756a70e6f0cb276a446c79dcac20cf97b02d18dbc0380a249c54c1d023",
+    "targets/known_region/regions.py": "72171a50f717ded44f12aadee0575215dbed43aa8340d3577258c2ce4518d0a2",
+    "tools/validation/ch6_pending/gp_checks.py": "f96853a7fa9480380da61d7c3ce61ad03d5728e8d7f8d957c4a11e90d55fa9cc",
+    "tools/validation/ch6_pending/gp_batch_comparison.py": "39a3ea4e4f46716f4c446370e8f604af17073a6aad28b8009f4c962fdb97a0ee"
+  }
+}

@@ -6,6 +6,7 @@ from dataclasses import dataclass
 
 import pandas as pd
 
+from contracts.acquisition import acquisition_counts, independent_mask, select_for_evaluation
 from contracts.statistics import BoundsMap, StatisticalReport, StatisticalRequest
 from evaluation.dkw import (
     DKW_GUARANTEE_APPROXIMATE_KDE,
@@ -54,6 +55,15 @@ class DKWModeConfig:
     case_kind: str = "uturn"
     config_module_name: str | None = None
     minimum_value: float | None = None
+    # The input law this run draws from and its fixed conditions (contracts/acquisition.py).
+    # When set, the uniform samples are the rows recorded as independent draws from this
+    # law under these conditions; otherwise (fixed-parameter DKW) the reason marker "SMC".
+    evaluation_law: str | None = None
+    condition_signature: str | None = None
+
+
+# Stop reason suffix when the interval came from KDE-weighted reuse (approximate, no DKW guarantee).
+KDE_APPROXIMATE_STOP = " (approximate: KDE-weighted interval reached the target width; no DKW guarantee)"
 
 
 @dataclass(slots=True)
@@ -87,6 +97,8 @@ class DKWModeRunner:
         self.statistical_samples_repository = statistical_samples_repository
         self.region_policy = region_policy or PassthroughStatisticalRegionPolicy()
         self._guarantee_notice_shown = False
+        # How the last evaluation's rows were selected (with an evaluation law only).
+        self._selection: dict[str, object] = {}
 
     @classmethod
     def from_runtime_config(
@@ -138,6 +150,11 @@ class DKWModeRunner:
             statistical_samples_repository=statistical_samples_repository,
             region_policy=region_policy,
         )
+
+    def set_evaluation_law(self, law: str, signature: str | None) -> None:
+        """Select the uniform samples by their recorded acquisition (law and conditions)."""
+        self.config.evaluation_law = str(law)
+        self.config.condition_signature = None if signature is None else str(signature)
 
     def initialize_bounds(
         self,
@@ -329,7 +346,8 @@ class DKWModeRunner:
                 self._save_samples_from_summary(summary)
                 return {
                     "system_command": "stop",
-                    "reason": "SMC Simultaneous Verification Complete",
+                    "reason": "SMC Simultaneous Verification Complete"
+                    + (KDE_APPROXIMATE_STOP if use_kde_weighting else ""),
                 }
             if summary.get("next_action") == "error":
                 return {
@@ -354,7 +372,7 @@ class DKWModeRunner:
             self._save_samples_from_report(report)
             return {
                 "system_command": "stop",
-                "reason": "SMC Verification Complete",
+                "reason": "SMC Verification Complete" + (KDE_APPROXIMATE_STOP if use_kde_weighting else ""),
             }
         if report.next_action == "error":
             return {
@@ -378,7 +396,7 @@ class DKWModeRunner:
         dkw_dataset = self._select_dataset(df_dataset)
         if dkw_dataset is None or dkw_dataset.empty:
             return dkw_dataset, False
-        is_smc = _smc_mask(dkw_dataset)
+        is_smc = self._independent_mask(dkw_dataset)
         usable = is_smc & self._usable_mask(dkw_dataset)
         smc_rows = dkw_dataset[usable]
         # Issue order: the sample number when every sample has one (stable numbering),
@@ -511,12 +529,42 @@ class DKWModeRunner:
         )
 
     def _select_dataset(self, df_dataset: pd.DataFrame | None) -> pd.DataFrame | None:
-        if df_dataset is None or not self.config.pure_smc:
-            return df_dataset
-        if "reason" not in df_dataset.columns:
-            return pd.DataFrame()
-        reason_series = df_dataset["reason"].fillna("").astype(str)
-        return df_dataset[reason_series.str.contains("SMC", na=False)]
+        """The rows the evaluation may use.
+
+        With an evaluation law: under --dkw-pure-smc only the independent draws from
+        this law under the same conditions (a redelivered trial once); without it, the
+        rows of the same conditions plus rows whose conditions were not recorded
+        (``unknown``, earlier data), which the KDE reuse weights. Rows recorded under
+        other conditions are left out. Without a law, the legacy reason marker.
+        """
+        if df_dataset is None:
+            return None
+        if self.config.evaluation_law is None:
+            if not self.config.pure_smc:
+                return df_dataset
+            if "reason" not in df_dataset.columns:
+                return pd.DataFrame()
+            reason_series = df_dataset["reason"].fillna("").astype(str)
+            return df_dataset[reason_series.str.contains("SMC", na=False)]
+        selected, self._selection = select_for_evaluation(
+            df_dataset, law=self.config.evaluation_law, signature=self.config.condition_signature,
+            independent_only=self.config.pure_smc,
+        )
+        return selected
+
+    def _independent_mask(self, df: pd.DataFrame) -> pd.Series:
+        """Rows that are this run's kind of uniform sample (see DKWModeConfig.evaluation_law)."""
+        if self.config.evaluation_law is None:
+            return _smc_mask(df)
+        return independent_mask(df, law=self.config.evaluation_law, signature=self.config.condition_signature)
+
+    def _has_other_samples(self, filtered_df: object) -> bool:
+        """Whether the evaluated rows include rows that are not this run's independent draws."""
+        if self.config.evaluation_law is None:
+            return _has_non_smc_samples(filtered_df)
+        if not isinstance(filtered_df, pd.DataFrame) or filtered_df.empty:
+            return False
+        return not bool(self._independent_mask(filtered_df).all())
 
     def _region_vocabulary(self):
         """The region names the target declares (its region policy's ``vocabulary``)."""
@@ -553,9 +601,17 @@ class DKWModeRunner:
         guarantee = classify_dkw_guarantee(
             sequential=sequential,
             use_kde_weighting=use_kde_weighting,
-            mixed_samples=_has_non_smc_samples(report.diagnostics.get("filtered_df")),
+            mixed_samples=self._has_other_samples(report.diagnostics.get("filtered_df")),
         )
         report.diagnostics["guarantee"] = guarantee
+        filtered_df = report.diagnostics.get("filtered_df")
+        if self.config.evaluation_law is not None and isinstance(filtered_df, pd.DataFrame):
+            # What the interval rests on: the rows used, by how they were acquired.
+            report.diagnostics["acquisition"] = {
+                **self._selection,
+                "used_by_acquisition": acquisition_counts(filtered_df),
+                "used_rows": int(report.diagnostics.get("raw_sample_count", len(filtered_df))),
+            }
         if guarantee != DKW_GUARANTEE_DKW and not self._guarantee_notice_shown:
             self._guarantee_notice_shown = True
             print(_GUARANTEE_NOTICES.get(guarantee, f"[DKW] guarantee={guarantee}"), file=sys.stderr)

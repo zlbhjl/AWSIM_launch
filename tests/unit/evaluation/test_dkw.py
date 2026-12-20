@@ -303,3 +303,115 @@ def test_unweighted_interval_matches_the_order_statistic_formula() -> None:
         result = calculate_quantile_with_dkw(pd.DataFrame({"t": values}), target_column="t", q=0.05, delta=0.05)
 
         assert (result["lower_bound"], result["upper_bound"]) == dkw_quantile_interval(values, 0.05, 0.05)
+
+
+def test_kde_weights_are_the_former_inverse_density_computation() -> None:
+    """The shared KDE weights reproduce the computation calculate_dkw_bounds used inline (AWSIM uniform inputs)."""
+    from scipy.stats import gaussian_kde
+    from sklearn.preprocessing import StandardScaler
+
+    from evaluation.dkw import KDE_OK, kde_inverse_density_weights
+
+    rng = np.random.default_rng(3)
+    features = ["dx0", "ego_speed", "npc_speed"]
+    frame = pd.DataFrame({"dx0": rng.uniform(10, 25, 300), "ego_speed": rng.uniform(30, 40, 300),
+                          "npc_speed": rng.uniform(10, 25, 300)})
+    x_scaled = StandardScaler().fit_transform(frame[features].values).T
+    density = np.clip(gaussian_kde(x_scaled).evaluate(x_scaled), 1e-10, None)
+    expected = np.clip(1.0 / density, 0.0, np.percentile(1.0 / density, 99))
+    expected /= expected.sum()
+
+    result = kde_inverse_density_weights(frame, features)
+    assert result.status == KDE_OK
+    np.testing.assert_array_equal(result.weights, expected)
+
+
+def test_kde_weights_say_why_they_cannot_be_computed() -> None:
+    from evaluation.dkw import KDE_MISSING_INPUTS, KDE_SINGULAR, kde_inverse_density_weights
+
+    constant = pd.DataFrame({"a": [1.0, 2.0, 3.0, 4.0], "b": [5.0, 5.0, 5.0, 5.0]})
+    assert kde_inverse_density_weights(constant, ["a", "b"]).status == KDE_SINGULAR
+    assert kde_inverse_density_weights(constant, ["a", "c"]).status == KDE_MISSING_INPUTS
+    partial = pd.DataFrame({"a": [1.0, None, 3.0, 4.0]})
+    assert kde_inverse_density_weights(partial, ["a"]).dropped_rows == 1
+
+    report = DKWService(feature_names=["a", "b"]).evaluate_request(
+        constant.assign(v=[1.0, 2.0, 3.0, 4.0]),
+        StatisticalRequest(method="dkw", metric="v", confidence=0.95, options={"use_kde_weighting": True}),
+    )
+    assert report.next_action == "collect_more_samples"
+    assert report.diagnostics["kde_status"] == KDE_SINGULAR
+    assert "singular" in report.diagnostics["message"]
+
+
+def _uniform_edge_case(rows: int = 5000, seed: int = 11) -> tuple[pd.DataFrame, float]:
+    """Uniform inputs on [0, 1] whose 5% point of -log(1 - u) is set by rows at the edge u = 0."""
+    rng = np.random.default_rng(seed)
+    frame = pd.DataFrame({"u": rng.uniform(0.0, 1.0, rows)})
+    frame["t"] = -np.log1p(-frame["u"])
+    return frame, -math.log(0.95)
+
+
+def _weighted_quantile(values: np.ndarray, weights: np.ndarray, q: float) -> float:
+    order = np.argsort(values)
+    return float(values[order][np.searchsorted(np.cumsum(weights[order]), q)])
+
+
+def test_kde_reference_removes_the_edge_bias_of_the_inverse_density() -> None:
+    """Without a reference the kernel mass lost outside [0, 1] over-weights the edge rows;
+    smoothing the uniform target law with the same kernel cancels it."""
+    from evaluation.dkw import KDE_OK, kde_inverse_density_weights
+
+    frame, truth = _uniform_edge_case()
+    edge = frame["u"].to_numpy() < 0.05
+    plain = kde_inverse_density_weights(frame, ["u"])
+    corrected = kde_inverse_density_weights(frame, ["u"], reference_bounds={"u": (0.0, 1.0)})
+    assert plain.status == corrected.status == KDE_OK
+    assert plain.reference == "none" and corrected.reference == "uniform_box"
+
+    # Share of the weight on the rows with u < 0.05 (5% under the target law).
+    assert plain.weights[edge].sum() > 0.065
+    assert abs(corrected.weights[edge].sum() - 0.05) < 0.006
+    t = frame["t"].to_numpy()
+    assert _weighted_quantile(t, plain.weights, 0.05) < 0.04
+    assert abs(_weighted_quantile(t, corrected.weights, 0.05) - truth) < 0.006
+    # Away from the edges the correction changes nothing material (median of -log(1 - u) is log 2).
+    assert abs(_weighted_quantile(t, corrected.weights, 0.5) - math.log(2.0)) < 0.05
+
+
+def test_kde_reference_needs_valid_bounds_for_every_input() -> None:
+    from evaluation.dkw import KDE_MISSING_REFERENCE, kde_inverse_density_weights
+
+    frame, _ = _uniform_edge_case(rows=50)
+    frame["v"] = np.linspace(0.0, 1.0, len(frame))
+    assert kde_inverse_density_weights(frame, ["u", "v"], reference_bounds={"u": (0.0, 1.0)}).status == (
+        KDE_MISSING_REFERENCE
+    )
+    assert kde_inverse_density_weights(frame, ["u"], reference_bounds={"u": (1.0, 1.0)}).status == (
+        KDE_MISSING_REFERENCE
+    )
+
+
+def test_kde_reference_weights_are_reproducible() -> None:
+    from evaluation.dkw import kde_inverse_density_weights
+
+    frame, _ = _uniform_edge_case(rows=300)
+    first = kde_inverse_density_weights(frame, ["u"], reference_bounds={"u": (0.0, 1.0)})
+    second = kde_inverse_density_weights(frame, ["u"], reference_bounds={"u": (0.0, 1.0)})
+    np.testing.assert_array_equal(first.weights, second.weights)
+
+
+def test_service_targets_the_evaluated_bounds_or_its_input_ranges() -> None:
+    from evaluation.dkw import resolve_kde_reference_bounds
+
+    assert resolve_kde_reference_bounds(["u"], {"u": (0.0, 0.5)}, {"u": (0.0, 1.0)}) == {"u": (0.0, 0.5)}
+    assert resolve_kde_reference_bounds(["u", "v"], {"u": (0.0, 0.5)}, {"u": (0.0, 1.0), "v": (0.0, 1.0)}) == {
+        "u": (0.0, 1.0), "v": (0.0, 1.0)}
+    assert resolve_kde_reference_bounds(["u"], None, None) is None
+
+    frame, _ = _uniform_edge_case(rows=400)
+    request = StatisticalRequest(method="dkw", metric="t", confidence=0.95, options={"use_kde_weighting": True})
+    plain = DKWService(feature_names=["u"]).evaluate_request(frame, request)
+    ranged = DKWService(feature_names=["u"], kde_reference_bounds={"u": (0.0, 1.0)}).evaluate_request(frame, request)
+    assert plain.diagnostics["kde_reference"] == "none"
+    assert ranged.diagnostics["kde_reference"] == "uniform_box"

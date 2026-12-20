@@ -14,6 +14,7 @@ stored in datasets as provenance, so it stays the same across moves.
 
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
 from typing import Mapping
 
@@ -21,6 +22,7 @@ import numpy as np
 import pandas as pd
 
 from orchestration.seeding import INPUT_STREAM, derive_seed
+from contracts.acquisition import EXPLORATION, acquisition_fields, canonical_json, condition_signature
 from contracts.execution import TestCase
 from contracts.statistics import StatisticalReport, StatisticalRequest
 from evaluation.dkw import DKWService
@@ -119,7 +121,9 @@ class ActiveLearningStrategist:
         )
         self.boundary_model_service = boundary_model_service
         self.boundary_model: GPBoundaryModel | None = None
-        self.dkw_service = dkw_service or DKWService(feature_names=list(self.param_names))
+        self.dkw_service = dkw_service or DKWService(
+            feature_names=list(self.param_names), kde_reference_bounds=dict(self.param_ranges)
+        )
 
         self.target_priorities = list(self.strategy_settings.get("target_priorities", []))
         self.INITIAL_EXPLORATION_LIMIT = int(
@@ -176,6 +180,18 @@ class ActiveLearningStrategist:
         )
         self.random_seed = random_seed
         self.rng = np.random.default_rng(random_seed)
+        # Acquisition record of every trial (contracts/acquisition.py): the fixed
+        # conditions, and an experiment id from the settings that make the run.
+        self.condition_signature = condition_signature(
+            target=self.target, case_kind=self.scenario_name,
+            fixed_inputs=dict(self.case_definition.get("fixed_params", {})), varied=self.param_names,
+        )
+        identity = canonical_json({
+            "target": self.target, "case_kind": self.scenario_name, "mode": self.run_mode,
+            "seed": int(random_seed), "ranges": {name: list(self.param_ranges[name]) for name in self.param_names},
+            "conditions": self.condition_signature,
+        })
+        self.experiment_id = f"explore-{hashlib.sha256(identity.encode('utf-8')).hexdigest()[:12]}"
         df_init = self.dataset_repository.load_dataset()
         if df_init is not None and "loop_num" in df_init.columns:
             max_loop_val = pd.to_numeric(df_init["loop_num"], errors="coerce").max()
@@ -212,8 +228,8 @@ class ActiveLearningStrategist:
             if extracted_points:
                 self.FOCUS_POINTS = extracted_points
 
-    def next_test_case(self) -> TestCase | None:
-        payload = self.decide_next_target()
+    def next_test_case(self, *, dataset: pd.DataFrame | None = None) -> TestCase | None:
+        payload = self.decide_next_target() if dataset is None else self.decide_next_target(dataset=dataset)
         if payload.get("system_command") == "stop":
             self._capture_final_report(payload)
             return None
@@ -225,6 +241,13 @@ class ActiveLearningStrategist:
             str(self.case_definition.get("scenario_type", self.scenario_name)),
         )
         case_index = max(self.dispatched_task_count, 1)
+        task_input.update({
+            "experiment_id": self.experiment_id,
+            "sample_index": case_index,
+            **acquisition_fields(EXPLORATION, signature=self.condition_signature),
+        })
+        if self.spec.trial_inputs is not None:
+            task_input.update(self.spec.trial_inputs(dict(task_input), case_index, int(self.random_seed)))
         return TestCase(
             case_id=f"{self.scenario_name}_strategy_{case_index}",
             target=self.target,
@@ -234,6 +257,8 @@ class ActiveLearningStrategist:
             meta={
                 "source_module": "orchestration.strategy",
                 "run_mode": self.run_mode,
+                "trial_index": case_index,
+                "sampling_seed": int(self.random_seed),
             },
         )
 
@@ -254,12 +279,12 @@ class ActiveLearningStrategist:
                     return target
         return None
 
-    def decide_next_target(self) -> dict[str, object]:
+    def decide_next_target(self, *, dataset: pd.DataFrame | None = None) -> dict[str, object]:
         if self.task_cache:
             self.dispatched_task_count += 1
             return self.task_cache.pop(0)
 
-        df_dataset = self.dataset_repository.load_dataset()
+        df_dataset = self.dataset_repository.load_dataset() if dataset is None else dataset
         recovery_task = self._pop_error_recovery_task(df_dataset)
         if recovery_task is not None:
             self.dispatched_task_count += 1
@@ -848,11 +873,15 @@ class ActiveLearningStrategist:
                 self.boundary_model = getattr(service, "boundary_model", None) if trained else None
                 return trained
 
+        options = {}
+        if self.spec.gp_noise_variance is not None:
+            options["alpha"] = float(self.spec.gp_noise_variance)
         self.boundary_model = fit_gp_boundary_model(
             df_dataset,
             target_column=target_column,
             feature_names=self.param_names,
             training_rules=self.spec.training_rules,
+            **options,
         )
         return self.boundary_model is not None
 

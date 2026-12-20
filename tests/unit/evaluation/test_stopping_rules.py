@@ -92,8 +92,22 @@ def test_sequential_rule_spends_budget_only_on_new_data() -> None:
     more = rule.decide(_frame("c_failure", [0] * 21), issued=21)
 
     assert not first.stop and not again.stop and not more.stop
-    assert again.report.diagnostics["look"] == 1
-    assert more.report.diagnostics["look"] == 2
+    assert first.report == again.report
+    assert again.report.diagnostics["look"] == 20
+    assert more.report.diagnostics["look"] == 21
+
+
+def test_binary_interval_stops_at_the_same_prefix_after_a_batch() -> None:
+    data = _frame("c_failure", [0] * 4 + [1] * 16)
+    batched = BinomialSequentialAnytime(metric="c_failure", target_width=0.95, max_samples=20)
+    ordered = BinomialSequentialAnytime(metric="c_failure", target_width=0.95, max_samples=20)
+
+    assert not ordered.decide(data.iloc[:1], issued=1).stop
+    reference = ordered.decide(data.iloc[:2], issued=2)
+    decision = batched.decide(data.iloc[::-1], issued=20)
+    assert decision.stop and reference.stop
+    assert decision.report == reference.report
+    assert decision.report.sample_count == 2
 
 
 def test_sequential_rule_stops_at_the_target_width_or_max_samples() -> None:

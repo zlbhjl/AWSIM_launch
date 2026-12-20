@@ -32,13 +32,14 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from contracts.acquisition import INDEPENDENT, acquisition_fields, condition_signature, uniform_law
 from contracts.execution import TestCase
 from contracts.statistics import BoundsMap, StatisticalReport, StatisticalRequest
 from evaluation.binomial_ci import BinomialCIService
 from evaluation.dkw import DKWService
 from evaluation.ebstop import EBStopService
 from evaluation.region_filter import check_region_name, filter_rows
-from evaluation.sprt import SPRTService
+from evaluation.sprt import SPRTService, sprt_stop_reason
 from orchestration.dkw_mode import WAIT_COMMAND, DKWModeRunner, DKWModeState
 from orchestration.exploration.settings import (
     _load_case_definition_from_config,
@@ -299,7 +300,9 @@ class RegionSamplingStrategy:
             base_samples=int(getattr(config, "DKW_BASE_SAMPLES", 50)),
             region=self.region, pure_smc=self.pure_smc, simultaneous=self.simultaneous,
             max_samples=self.max_samples,
-            dkw_service=services.get("dkw") or DKWService(feature_names=list(self.param_names)),
+            dkw_service=services.get("dkw") or DKWService(
+                feature_names=list(self.param_names), kde_reference_bounds=dict(self.param_ranges)
+            ),
             statistical_history_repository=statistical_history_repository,
             statistical_samples_repository=statistical_samples_repository,
             config=config, case_kind=self.scenario_name, config_module_name=getattr(config, "__name__", None),
@@ -318,6 +321,14 @@ class RegionSamplingStrategy:
                     self.active_bounds[name] = self.bounds[name]
         self.sampler = RegionSampler(ranges={n: self.active_bounds[n] for n in self.param_names},
                                      seed=self.random_seed, region=self.region, region_policy=self.region_policy)
+        # The input law of this run's draws (fixed before the first sample) and its fixed
+        # conditions (contracts/acquisition.py); --dkw-pure-smc evaluates only such draws.
+        self.acquisition_law = uniform_law({n: self.active_bounds[n] for n in self.param_names}, region=self.region)
+        self.condition_signature = condition_signature(
+            target=self.target, case_kind=self.scenario_name,
+            fixed_inputs=dict(self.case_definition.get("fixed_params", {})), varied=self.param_names,
+        )
+        self.dkw_mode.set_evaluation_law(self.acquisition_law, self.condition_signature)
 
         self.task_count = 0  # cases issued, never below the dataset's highest loop number
         self.draw = 0  # draws made by this run (kept or skipped)
@@ -408,7 +419,8 @@ class RegionSamplingStrategy:
         self._next_sample_index += 1
         self.issued_sample_indexes.add(index)
         payload = {**payload, "experiment_id": self.experiment_id, "sample_index": index,
-                   "sampling_draw_index": self.draw_base + self._draws_made() - 1}
+                   "sampling_draw_index": self.draw_base + self._draws_made() - 1,
+                   **acquisition_fields(INDEPENDENT, signature=self.condition_signature, law=self.acquisition_law)}
         task_input = dict(self.case_definition.get("fixed_params", {}))
         task_input.update({key: value for key, value in payload.items() if key != "reason"})
         task_input.setdefault("scenario_type", str(self.case_definition.get("scenario_type", self.scenario_name)))
@@ -502,19 +514,23 @@ class RegionSamplingStrategy:
         from targets.statistical import target_metric_spec
 
         own = self._own_rows(dataset)
-        if own is None or own.empty:
+        keep_lost_rows = bool(getattr(getattr(self, "statistical_service", None), "keep_lost_rows", False))
+        if (own is None or own.empty) and not keep_lost_rows:
             self.pending_samples = len(self.issued_sample_indexes)
             return dataset, None
         prepared = prepare_statistical_sample(own, max_attempts=self.max_attempts,
                                               abandoned=self.abandoned_sample_indexes,
-                                              issued=self.issued_sample_indexes)
+                                              issued=self.issued_sample_indexes,
+                                              keep_lost_rows=keep_lost_rows)
         self.latest_sample_summary = prepared.summary
         self._own_samples = prepared.frame
         cut = prepared.summary.get("cut_at_sample_index")
         self.pending_samples = 0 if cut is None else sum(1 for index in self.issued_sample_indexes if index >= int(cut))
-        others = dataset.drop(index=own.index)
-        frame = pd.concat([others, prepared.frame]) if not others.empty else prepared.frame
+        others = dataset.drop(index=own.index) if own is not None else dataset
+        frame = pd.concat([others, prepared.frame]) if others is not None and not others.empty else prepared.frame
         rows = prepared.frame
+        if rows is None:
+            return frame, None
         if "status" in rows.columns:
             rows = rows[rows["status"].fillna("").astype(str).str.lower().eq("success")]
         for metric in self.statistical_metrics():
@@ -606,7 +622,7 @@ class ComposedRegionSamplingStrategy(RegionSamplingStrategy):
     named region's ranges are fixed before sampling) gives independent samples,
     so the rule's guarantee applies to the sample kind ``iid_uniform``.
 
-    Under a DKW rule, ``max_samples`` is the number of values the band is built
+    With DKW replacement sampling, ``max_samples`` is the number of values the band is built
     on: the rule counts only successful samples with a value of the metric. A
     sample that stays unresolved (every attempt failed, or lost) or gives no
     value is replaced by a new sample (the next draw), so the band is built on
@@ -647,7 +663,7 @@ class ComposedRegionSamplingStrategy(RegionSamplingStrategy):
     # --- DKW: replace the samples that give no value --------------------------------
 
     def _fills_to_value_count(self) -> bool:
-        return self.rule.spec.method == "dkw"
+        return self.rule.spec.method == "dkw" and not self.statistical_service.keep_lost_rows
 
     def _value_count(self) -> int:
         """Values the rule sees in the ordered prefix (successful samples with a value of the metric)."""
@@ -705,9 +721,10 @@ class ComposedRegionSamplingStrategy(RegionSamplingStrategy):
         from orchestration.fixed_parameter_sampling import unresolved_payload
 
         # Results that came in after the last decision count too.
-        _, problem = self._prepare(self.dataset_repository.load_dataset())
-        if problem is None:
-            self._evaluate()
+        if self._final_payload is None or not self.statistical_service.keep_lost_rows:
+            _, problem = self._prepare(self.dataset_repository.load_dataset())
+            if problem is None:
+                self._evaluate()
         report = self.latest_statistical_report
         if report is None:
             return None
@@ -729,8 +746,9 @@ class ComposedRegionSamplingStrategy(RegionSamplingStrategy):
             "experiment_id": self.experiment_id, "region": self.region,
             "bounds": {name: list(self.active_bounds[name]) for name in self.param_names},
             "sample": self.latest_sample_summary,
-            **unresolved_payload(self.latest_sample_summary, resolved_values,
-                                 confidence=float(self.statistical_request.confidence or 0.95)),
+            **({} if self.statistical_service.keep_lost_rows else unresolved_payload(
+                self.latest_sample_summary, resolved_values,
+                confidence=float(self.statistical_request.confidence or 0.95))),
             **self._replacement_payload(),
         }
 
@@ -747,6 +765,8 @@ class ComposedRegionSamplingStrategy(RegionSamplingStrategy):
 def _rule_stop_reason(report: StatisticalReport, max_samples: int) -> str:
     """The stop reasons of the other strategies with a rule (fixed_parameter_sampling.py)."""
     if report.next_action == "stop":
+        if report.method == "sprt":
+            return sprt_stop_reason(report)
         width = report.interval_width
         rendered = "unknown" if width is None else f"{width:.6f}"
         return f"Statistical interval sufficient for {report.metric}: width={rendered}, samples={report.sample_count}"

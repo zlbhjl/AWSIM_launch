@@ -48,6 +48,15 @@ def test_a_second_success_of_the_same_sample_is_a_duplicate() -> None:
     assert prepared.summary["duplicate_rows"] == 1
 
 
+def test_a_resumed_binary_run_keeps_absent_historical_indexes() -> None:
+    prepared = prepare_statistical_sample(
+        _rows((3, "success", 1), (1, "success", 0)), issued={1, 3, 4}, keep_lost_rows=True,
+    )
+    assert prepared.frame["sample_index"].tolist() == [1, 2, 3]
+    assert prepared.frame["status"].tolist() == ["success", "lost", "success"]
+    assert prepared.summary["cut_at_sample_index"] == 4
+
+
 def test_rows_already_in_order_are_returned_unchanged() -> None:
     data = _rows((1, "success", 0), (2, "success", 1))
     assert prepare_statistical_sample(data).frame is data

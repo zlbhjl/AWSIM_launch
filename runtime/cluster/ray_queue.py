@@ -25,6 +25,7 @@ class TaskQueue:
         self.dispatched_at: dict[int, float] = {}
         self.retried_count = 0
         self.abandoned_tasks: list[dict[str, Any]] = []
+        self.gp_batch_results: dict[str, int | None] = {}
 
     def update_worker_status(self, worker_id: str, status: str) -> None:
         self.worker_statuses[worker_id] = status
@@ -64,6 +65,8 @@ class TaskQueue:
             self.retried_count += 1
             return True
         self.abandoned_tasks.append({**payload, "abandon_reason": reason})
+        if "gp_batch" in (task.get("case_meta") or {}):
+            self.gp_batch_results[task["case_id"]] = None
         return False
 
     def requeue_stale_tasks(self) -> list[int]:
@@ -94,8 +97,13 @@ class TaskQueue:
         task = self.in_flight.pop(loop_num, None)
         self.dispatched_at.pop(loop_num, None)
         self.completed_count += 1
-        if task is not None and str(status).lower() != "success" and self.max_attempts > 1:
-            self._retry_or_abandon(task, str(status))
+        if task is not None:
+            gp_batch = "gp_batch" in (task.get("case_meta") or {})
+            if str(status).lower() == "success":
+                if gp_batch:
+                    self.gp_batch_results[task["case_id"]] = loop_num
+            elif self.max_attempts > 1 or gp_batch:
+                self._retry_or_abandon(task, str(status))
         return True
 
     def get_in_flight_tasks(self) -> list[dict[str, Any]]:
@@ -117,6 +125,7 @@ class TaskQueue:
             "stop_reason": self.stop_reason,
             "retried_count": self.retried_count,
             "abandoned_tasks": [dict(task) for task in self.abandoned_tasks],
+            "gp_batch_results": dict(self.gp_batch_results),
         }
 
     def set_stop_signal(self, reason: str = "Target Reached or Master Stopped") -> None:

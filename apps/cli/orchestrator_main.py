@@ -539,6 +539,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="Optional strategy cache size override. Defaults to the legacy worker_count * 2 policy.",
     )
     parser.add_argument(
+        "--gp-batch-update",
+        action="store_true",
+        help="Experimental GP exploration: wait for each batch to settle before selecting the next one. "
+        "Use --cache-size to set the batch size.",
+    )
+    parser.add_argument(
         "--queue-high-water",
         type=int,
         default=None,
@@ -777,6 +783,10 @@ def validate_args(args: argparse.Namespace) -> None:
     simulation_mode = bool(getattr(args, "params", []))
     replay_mode = bool(getattr(args, "replay_csv", None))
     strategy_mode = not fixture_mode and not simulation_mode and not replay_mode
+    if getattr(args, "gp_batch_update", False) and (
+        not strategy_mode or getattr(args, "mode", "explore") != "explore"
+    ):
+        raise ValueError("--gp-batch-update requires --mode explore with a GP exploration strategy")
 
     if sum((fixture_mode, simulation_mode, replay_mode)) > 1:
         raise ValueError(
@@ -1104,10 +1114,14 @@ def build_orchestrator_config(args: argparse.Namespace) -> OrchestratorConfig:
         headless=getattr(args, "headless", False),
         with_host_worker=getattr(args, "with_host_worker", False),
         headless_host=getattr(args, "headless_host", False),
+        fresh_infra_per_sample=getattr(args, "fresh_infra_per_sample", False),
+        record_gpu=getattr(args, "record_gpu", False),
+        record_system=getattr(args, "record_system", False),
         worker_count=getattr(args, "worker_count", None),
         max_attempts=getattr(args, "max_attempts", 3),
         case_timeout_sec=getattr(args, "case_timeout", None),
         cache_size=getattr(args, "cache_size", None),
+        gp_batch_update=getattr(args, "gp_batch_update", False),
         queue_high_water=getattr(args, "queue_high_water", None),
         queue_low_water=getattr(args, "queue_low_water", None),
         run_inline_worker=not getattr(args, "run_external_workers", False),

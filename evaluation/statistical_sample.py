@@ -24,6 +24,7 @@ from __future__ import annotations
 from collections.abc import Collection
 from dataclasses import dataclass, field
 
+import numpy as np
 import pandas as pd
 
 INDEX_COLUMN = "sample_index"
@@ -48,11 +49,18 @@ def prepare_statistical_sample(
     max_attempts: int = 1,
     abandoned: Collection[int] = (),
     issued: Collection[int] | None = None,
+    keep_lost_rows: bool = False,
 ) -> PreparedSample:
     """``issued``: the sample numbers handed out so far (rows already present
     count as issued too). Without it every number between the first and the
-    last is expected, which suits dense numbering."""
-    if data is None or data.empty or INDEX_COLUMN not in data.columns:
+    last is expected, which suits dense numbering. Missing-aware rules
+    use dense run numbering from 1. On resume, an absent historical index
+    that is no longer in the active queue is kept as a missing outcome."""
+    if data is None or data.empty:
+        if not keep_lost_rows or not (issued or abandoned):
+            return PreparedSample(data, {"ordered": False})
+        data = pd.DataFrame(columns=[INDEX_COLUMN, "status"])
+    if INDEX_COLUMN not in data.columns:
         return PreparedSample(data, {"ordered": False})
     indexes = pd.to_numeric(data[INDEX_COLUMN], errors="coerce")
     statuses = (
@@ -77,9 +85,14 @@ def prepare_statistical_sample(
     duplicates = retried = unresolved = lost = 0
     attempts_to_success: dict[int, int] = {}
     unresolved_indexes: list[int] = []
+    lost_indexes: list[int] = []
     cut_at: int | None = None
     first = min(known)
-    expected = sorted(known) if issued is not None else range(first, max(known) + 1)
+    if keep_lost_rows:
+        first = 1
+        expected = range(first, max(known) + 1)
+    else:
+        expected = sorted(known) if issued is not None else range(first, max(known) + 1)
     for index in expected:
         positions = rows.get(index, [])
         successes = [position for position in positions if status_list[position] == SUCCESS]
@@ -96,9 +109,10 @@ def prepare_statistical_sample(
             unresolved += 1
             unresolved_indexes.append(index)
             continue
-        if not positions and index in abandoned_set:
+        if not positions and (index in abandoned_set or (keep_lost_rows and index not in known)):
             lost += 1
             unresolved_indexes.append(index)
+            lost_indexes.append(index)
             continue
         cut_at = index
         break
@@ -120,9 +134,25 @@ def prepare_statistical_sample(
         "max_attempts": max_attempts,
         "max_sample_index": max(known),
     }
-    if chosen == list(range(len(data))):
-        return PreparedSample(data, summary)
-    return PreparedSample(data.iloc[chosen], summary)
+    frame = data if chosen == list(range(len(data))) else data.iloc[chosen]
+    if keep_lost_rows and lost_indexes:
+        if "status" not in frame.columns:
+            frame = frame.assign(status=SUCCESS)
+        missing_rows = pd.DataFrame({INDEX_COLUMN: lost_indexes, "status": "lost"})
+        frame = pd.concat([frame, missing_rows], ignore_index=True).sort_values(
+            INDEX_COLUMN, key=lambda col: pd.to_numeric(col, errors="coerce"),
+        )
+    return PreparedSample(frame, summary)
+
+
+def ordered_binary_sample(data: pd.DataFrame, metric: str) -> tuple[pd.DataFrame, np.ndarray]:
+    """Return the prepared prefix in sample order, with NaN for missing outcomes."""
+    if INDEX_COLUMN in data.columns:
+        data = data.sort_values(INDEX_COLUMN, key=lambda col: pd.to_numeric(col, errors="coerce"), kind="stable")
+    values = pd.to_numeric(data[metric], errors="coerce") if metric in data else pd.Series(np.nan, index=data.index)
+    if "status" in data.columns:
+        values = values.where(data["status"].fillna("").astype(str).str.lower().eq(SUCCESS))
+    return data, values.where(values.isin((0, 1))).to_numpy(dtype=float, na_value=np.nan)
 
 
 __all__ = ["INDEX_COLUMN", "PreparedSample", "prepare_statistical_sample"]

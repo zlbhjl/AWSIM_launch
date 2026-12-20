@@ -72,21 +72,14 @@ class AWKinematicsExtractorPhase1:
             # NumPyの三角関数で扱うため、モードに関わらず常にラジアンに変換する。
             yaw_rad = np.radians(raw_z)
             
-            v_local_x = float(lin.get("x", 0.0))
-            v_local_y = float(lin.get("y", 0.0))
+            # AWSIMの twist.linear は地図座標系(ワールド座標系)の速度で、向きはyawと一致する。
+            # 車体基準の速度とみなしてyawで回転させると向きが二重に変わるため、全モードでそのまま使う。
+            v_global_x = float(lin.get("x", 0.0))
+            v_global_y = float(lin.get("y", 0.0))
             
             # 角速度(yaw_rate)もDegrees(度/秒)で記録されているため、
             # CTRVモードでの計算(yaw + omega * t)が破綻しないようラジアン/秒に変換する
             yaw_rate = np.radians(float(twist.get("angular", {}).get("z", 0.0)))
-
-            if self.mode == "maude":
-                # 旧Maudeの仕様再現: 開発者の回答の通り、意図的な1D簡略化(X軸スライド)を再現
-                v_global_x = v_local_x
-                v_global_y = v_local_y
-            else:
-                # cvm/ctrvモード: Uターン等に対応するため、正確な2Dグローバルベクトルに変換
-                v_global_x = v_local_x * np.cos(yaw_rad) - v_local_y * np.sin(yaw_rad)
-                v_global_y = v_local_x * np.sin(yaw_rad) + v_local_y * np.cos(yaw_rad)
 
             records.append({
                 "timestamp": float(t),
@@ -150,19 +143,12 @@ class AWKinematicsExtractorPhase1:
                 raw_z = float(rot.get("z", 0.0))
                 yaw_rad = np.radians(raw_z)
                 
-                v_local_x = float(lin.get("x", 0.0))
-                v_local_y = float(lin.get("y", 0.0))
+                # 自車と同じく、地図座標系の速度をそのまま使う
+                v_global_x = float(lin.get("x", 0.0))
+                v_global_y = float(lin.get("y", 0.0))
                 
                 # こちらも同様にラジアン/秒に変換
                 yaw_rate = np.radians(float(twist.get("angular", {}).get("z", 0.0)))
-
-                if self.mode == "maude":
-                    # 旧Maudeの仕様再現: 意図的な1D簡略化(X軸スライド)を再現
-                    v_global_x = v_local_x
-                    v_global_y = v_local_y
-                else:
-                    v_global_x = v_local_x * np.cos(yaw_rad) - v_local_y * np.sin(yaw_rad)
-                    v_global_y = v_local_x * np.sin(yaw_rad) + v_local_y * np.cos(yaw_rad)
 
                 records.append({
                     "timestamp": float(t),

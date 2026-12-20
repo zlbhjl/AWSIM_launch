@@ -29,12 +29,18 @@ class HostWorkerConfig:
     dkw_simultaneous: bool = False
     ext_mode: str = "cvm"
     headless: bool = False
+    fresh_infra_per_sample: bool = False
+    record_gpu: bool = False
+    record_system: bool = False
     shared_store_actor_name: str | None = None
     shared_store_namespace: str | None = "awsim_cluster"
     shared_store_address: str | None = None
     restart_on_refresh: bool = True
     worker_id: str = "worker_v2_host"
     log_dir: str = "~/simulation_traces_host"
+    # Traces of this run (AW_OUTPUT_DIR), like ~/simulation_traces_sim_worker_<n>_<run_id> of the
+    # containers; the console log goes there too. None keeps the default ~/simulation_traces_host.
+    output_dir: str | None = None
 
 
 class HostWorkerManager:
@@ -58,7 +64,9 @@ class HostWorkerManager:
         if config.queue_address:
             env["RAY_ADDRESS"] = config.queue_address
 
-        resolved_log_dir = Path(config.log_dir).expanduser()
+        if config.output_dir:
+            env["AW_OUTPUT_DIR"] = str(Path(config.output_dir).expanduser().resolve())
+        resolved_log_dir = Path(config.output_dir or config.log_dir).expanduser()
         resolved_log_dir.mkdir(parents=True, exist_ok=True)
         self.log_path = str((resolved_log_dir / "host_worker_console.log").resolve())
         self._log_handle = open(self.log_path, "w", encoding="utf-8")
@@ -147,6 +155,12 @@ class HostWorkerManager:
             command.append("--dkw-simultaneous")
         if config.headless:
             command.append("--headless")
+        if config.fresh_infra_per_sample:
+            command.append("--fresh-infra-per-sample")
+        if config.record_gpu:
+            command.append("--record-gpu")
+        if config.record_system:
+            command.append("--record-system")
         if config.shared_store_actor_name:
             command.extend(["--shared-store-actor-name", config.shared_store_actor_name])
             if config.shared_store_namespace:

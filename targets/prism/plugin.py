@@ -45,8 +45,16 @@ class PrismPlugin:
 
 
     def select_strategy(self, config) -> str | None:
-        """With --param, statistical modes repeat the fixed parameters; explore runs one case."""
+        """With --param, statistical modes repeat the fixed parameters; explore runs one case.
+
+        ``--mode explore`` without ``--param`` on a model with exploration settings
+        selects the shared GP exploration (targets/prism/exploration/).
+        """
         if not config.params:
+            from targets.prism.exploration.spec import EXPLORATION_SETTINGS
+
+            if config.run_mode == "explore" and config.case_kind in EXPLORATION_SETTINGS:
+                return "gp_exploration"
             return None
         if config.run_mode in {"binomial_ci", "sprt", "ebstop"}:
             return "fixed_parameter_sampling"
@@ -89,6 +97,23 @@ class PrismPlugin:
                 "(only explore/binomial_ci/sprt/ebstop/dkw/dkw_fixed are wired to a real "
                 "PRISM strategy); refusing to silently fall back to a single one-off case"
             )
+
+    @property
+    def strategies(self):
+        from orchestration.exploration.builder import build_gp_exploration_strategy, gp_exploration_target_total
+        from orchestration.strategy_registry import StrategySpec
+
+        def build(orchestrator, config):
+            import dataclasses
+
+            from targets.prism.exploration.spec import EXPLORATION_SETTINGS, PRISM_EXPLORATION_SPEC
+
+            # Without --config-module the label is this plugin's default; use the model's settings.
+            if config.config_module == self.default_config_module(config.case_kind):
+                config = dataclasses.replace(config, config_module=EXPLORATION_SETTINGS[config.case_kind])
+            return build_gp_exploration_strategy(orchestrator, config, spec=PRISM_EXPLORATION_SPEC)
+
+        return {"gp_exploration": StrategySpec(build, target_total=gp_exploration_target_total)}
 
     @property
     def importance_sampling(self):

@@ -175,7 +175,8 @@ python3 run_orchestrator_cluster_v2.py \
 - DKW 不等式の保証は、一様な標本だけ (`--dkw-pure-smc`、または過去の探索データを引き継がない新規実行) なら、次の両方で成り立ちます。
   - `--mode dkw_fixed`: `--max-samples` 個そろった時点で 1 回だけ評価します。標本数は事前に n ≥ ln(2/δ)/(2ε²) で決めます (例: ε = 0.02、δ = 0.05 で n ≥ 4,611)。
   - `--mode dkw` (逐次): ステージ s の終わり (最初の b·s² 個がそろった時点。b は AWSIM の `DKW_BASE_SAMPLES` または `--prism-dkw-base-samples`) に 1 回だけ、誤り率 δ/2^s で評価します。誤り率の合計は δ 未満なので、どのステージで止まっても保証が成り立ちます。
-- `--dkw-pure-smc` を付けないと、探索データを KDE で推定した重みで再利用するので、区間は近似になります。
+- `--dkw-pure-smc` を付けないと、探索データを KDE で推定した重みで再利用するので、区間は近似になります。重みは、評価範囲の一様分布を標本と同じカーネルでならした密度と、標本の推定密度の比です。範囲の端の近くの行に重みが偏らないようにしています (2026-12-20)。各試行の取得条件の記録と、KDE 近似・独立標本の DKW の比較は [docs/targets/dynamics.md](docs/targets/dynamics.md) を参照してください。
+- `--gp-batch-update` (実験的) を付けると、GP 探索は各組の結果がすべてそろってから次の組を選びます。結果の届く順によらず、同じ乱数種なら同じ点を選びます (模擬対象での比較は [results/validation/gp_batch_comparison_20261204/](results/validation/gp_batch_comparison_20261204/README.md)、日本語のみ)。GP の観測雑音分散は既定で 0.01 で、同じ入力でも成否が確率的に変わる Dynamics と PRISM の探索では 0.25 にしています (`ExplorationSpec.gp_noise_variance`)。
 - 各評価の `diagnostics.guarantee` に、保証の種類 (`dkw` / `approximate_kde` / `none_mixed_samples`) が記録されます。
 - `--stopping-rule` で、評価のタイミングと保証が明確な統計アルゴリズムを選べます (`binomial_ci_fixed_strict`、`binomial_ci_sequential_anytime`、`dkw_fixed_strict`、`dkw_sequential_anytime`、`dkw_sequential_stagewise`、`sprt_wald`、`ebstop_anytime`)。既定は今までどおりの動作 (`legacy`) です。IID 型の対象と PRISM の固定パラメータで使えます。
 - 真の値が分かる対象で、各手法の被覆率を 2,000 回のくり返しで測りました。逐次の DKW は、区間の端の誤りとステージ内での毎回の評価のため 82.6〜85.9% で約束 (95%) を下回っていました。両方を直した後は 100% で、新しいルールもすべて約束を満たしました ([docs/validation/coverage.md](docs/validation/coverage.md))。
@@ -243,6 +244,7 @@ ROS・AWSIM・GPU は不要です。AW-CheckerPy や AW-Runtime-Monitor が必�
 | [docs/scenario_authoring.md](docs/scenario_authoring.md) | AWSIM シナリオの追加方法と調整 |
 | [docs/extending.md](docs/extending.md) | 検証対象・判定器・統計手法の追加方法 (例: `bernoulli`) |
 | [docs/validation/coverage.md](docs/validation/coverage.md) | 統計評価の被覆率の検証 (真の値が分かる対象で) |
+| [docs/validation/gp_spurious_boundary_ou.md](docs/validation/gp_spurious_boundary_ou.md) | GP が境界のない場所を選ぶ現象の記録と切り分け (日本語のみ) |
 | [docs/targets/dynamics.md](docs/targets/dynamics.md) | ODE/SDE 対象、AWSIM との比較、校正 |
 | [docs/targets/prism.md](docs/targets/prism.md) | PRISM / Maude 対象 |
 | [docs/targets/bbsl_ft4d.md](docs/targets/bbsl_ft4d.md) | BBSL / FT4D 連携 |
@@ -474,7 +476,16 @@ Notes on statistical guarantees:
     n ≥ ln(2/δ)/(2ε²) (for example, n ≥ 4,611 for ε = 0.02 and δ = 0.05).
   - `--mode dkw` (sequential) evaluates once at the end of each stage s (when the first b·s² samples are in; b is AWSIM's `DKW_BASE_SAMPLES` or `--prism-dkw-base-samples`) with error rate δ/2^s.
     The error rates add up to less than δ, so the guarantee holds at whatever stage the run stops.
-- Without `--dkw-pure-smc`, exploration data is reused with weights estimated by KDE, and the interval is an approximation.
+- Without `--dkw-pure-smc`, exploration data is reused with weights estimated by KDE, and the interval is an approximation. The
+  weight is the ratio of the uniform law on the evaluation range, smoothed with the same kernel as the samples, to the estimated
+  density of the samples, so that rows near the edges of the range are not over-weighted (2026-12-20). See
+  [docs/targets/dynamics.md](docs/targets/dynamics.md) for the record of how each trial was acquired and for the KDE approximation
+  side by side with independent-sample DKW.
+- With `--gp-batch-update` (experimental), the GP exploration chooses the next batch only after every result of the current batch
+  is in. With the same seed it chooses the same points whatever the order in which results arrive (comparison on mock targets in
+  [results/validation/gp_batch_comparison_20261204/](results/validation/gp_batch_comparison_20261204/README.md), Japanese only).
+  The GP's observation-noise variance is 0.01 by default and 0.25 for the dynamics and PRISM exploration, whose outcome is random
+  at a fixed input (`ExplorationSpec.gp_noise_variance`).
 - Each evaluation records the kind of guarantee in `diagnostics.guarantee` (`dkw` / `approximate_kde` / `none_mixed_samples`).
 - `--stopping-rule` selects a statistical algorithm with an explicit evaluation schedule and guarantee (`binomial_ci_fixed_strict`,
   `binomial_ci_sequential_anytime`, `dkw_fixed_strict`, `dkw_sequential_anytime`, `dkw_sequential_stagewise`, `sprt_wald`,
@@ -560,6 +571,7 @@ ROS, AWSIM, and a GPU are not needed. Tests that need AW-CheckerPy or AW-Runtime
 | [docs/scenario_authoring.md](docs/scenario_authoring.md) | Adding and tuning AWSIM scenarios |
 | [docs/extending.md](docs/extending.md) | Adding a target, a judge, or a statistical method (example: `bernoulli`) |
 | [docs/validation/coverage.md](docs/validation/coverage.md) | Coverage validation of the statistical evaluation (on a target with known truth) |
+| [docs/validation/gp_spurious_boundary_ou.md](docs/validation/gp_spurious_boundary_ou.md) | Record and analysis of the GP choosing places with no boundary (Japanese only) |
 | [docs/targets/dynamics.md](docs/targets/dynamics.md) | The ODE/SDE target, comparison with AWSIM, calibration |
 | [docs/targets/prism.md](docs/targets/prism.md) | The PRISM / Maude target |
 | [docs/targets/bbsl_ft4d.md](docs/targets/bbsl_ft4d.md) | BBSL / FT4D integration |

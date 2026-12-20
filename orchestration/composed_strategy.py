@@ -25,6 +25,7 @@ from evaluation.stopping_rules import (
     DKWFixedStrict,
     DKWSequentialAnytime,
     DKWSequentialStagewise,
+    DKW_STAGEWISE_MISSING_RULE,
     STOPPING_RULE_NAMES,
     ebstop_anytime,
     sprt_wald,
@@ -48,6 +49,7 @@ RULE_MODES = {
     "dkw_fixed_strict": {"dkw", "dkw_fixed"},
     "dkw_sequential_anytime": {"dkw", "dkw_fixed"},
     "dkw_sequential_stagewise": {"dkw", "dkw_fixed"},
+    DKW_STAGEWISE_MISSING_RULE: {"dkw", "dkw_fixed"},
     "sprt_wald": {"sprt"},
     "ebstop_anytime": {"ebstop"},
 }
@@ -60,6 +62,9 @@ class StoppingRuleService:
     def __init__(self, rule: StoppingRule, sample_kind: SampleKind) -> None:
         self.rule = rule
         self.sample_kind = sample_kind
+        self.keep_lost_rows = rule.spec.name in {
+            "binomial_ci_sequential_anytime", "sprt_wald", DKW_STAGEWISE_MISSING_RULE,
+        }
 
     def evaluate_request(self, data: pd.DataFrame | None, request: StatisticalRequest) -> StatisticalReport:
         completed = 0 if data is None else int(len(data))
@@ -94,13 +99,13 @@ def build_stopping_rule(config: "OrchestratorConfig", metrics: dict[str, object]
         return DKWSequentialAnytime(metric=metrics["dkw"], target_width=config.prism_dkw_target_epsilon,
                                     max_samples=max_samples, q=DKW_QUANTILE,
                                     confidence=config.prism_dkw_confidence, lower_support=lower_support)
-    if name == "dkw_sequential_stagewise":
+    if name in {"dkw_sequential_stagewise", DKW_STAGEWISE_MISSING_RULE}:
         return DKWSequentialStagewise(metric=metrics["dkw"], target_width=config.prism_dkw_target_epsilon,
                                       max_samples=max_samples, base_samples=config.prism_dkw_base_samples,
                                       q=DKW_QUANTILE, confidence=config.prism_dkw_confidence,
-                                      lower_support=lower_support)
+                                      lower_support=lower_support, keep_missing=name == DKW_STAGEWISE_MISSING_RULE)
     if name == "sprt_wald":
-        return sprt_wald(SPRTService(), StatisticalRequest(
+        return sprt_wald(SPRTService(check_each_sample=True), StatisticalRequest(
             method="sprt", metric=metrics["sprt"], confidence=config.sprt_confidence,
             options={"p0": config.sprt_p0, "p1": config.sprt_p1, "beta": config.sprt_beta, "region": "custom",
                      "min_samples": config.sprt_min_samples or 0, "max_samples": max_samples},

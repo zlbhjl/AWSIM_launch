@@ -127,7 +127,10 @@ python3 tools/analysis/validate_dynamics_against_awsim.py \
 
 この照合ツールは、AWSIM側のTTCもODEと同じコードで計算し直します（`awsim_min_ttc`）。
 `AW_Kinematics_Extractor` CVMの値は `awsim_min_ttc_extractor` 列に参考として残ります。
-このextractorはワールド座標系の `twist` をyawでもう一度回転させるため、比較の基準には使いません。
+比較の基準には、計算方法をODEとそろえた `awsim_min_ttc` を使います。
+
+extractorには、ワールド座標系の `twist` をyawでもう一度回転させる不具合がありました（2026-12-18に修正）。
+修正前に作った成果物では、`awsim_min_ttc_extractor` のうち0秒より大きい値（予測なしの `inf` を含む）にこの影響が残っています。
 
 ## 校正のやり直し
 
@@ -231,6 +234,58 @@ python3 run_worker_v2.py \
 
 ノイズがすべて0の場合はODEと同一の結果になります。ノイズの大きさはまだ実データから校正していないため、
 SDEの衝突率は感度分析として扱い、現実の確率とは解釈しないでください。
+
+### 共通 GP 探索とKDE評価（`ou_scalar`）
+
+`--mode explore` を `--param` なしで指定すると、`ou_scalar` は AWSIM・`known_region` と同じ共通 GP 探索で `x0` を選びます。
+固定条件（モデル・刻み幅・観測時間・事象）は [targets/dynamics/exploration/ou_scalar.py](../../targets/dynamics/exploration/ou_scalar.py) にあり、
+雑音0版は `--config-module targets.dynamics.exploration.ou_scalar_noise_free`（真の境界は `x0 = 0`）です。
+SDE の `sde_seed` は、実験の種と試行番号から雑音用の乱数系列で決まります（候補点の抽選とは別の系列）。学習には成功した試行だけを使います。
+
+```bash
+python3 run_orchestrator_v2.py --target dynamics --case-kind ou_scalar --mode explore --no-focus-points \
+  --max-samples 60 --seed 11 --output gp/rec.jsonl --dataset-csv gp/ds.csv --dynamics-output-root gp/dyn
+```
+
+**取得条件の記録。** GP 探索・領域の一様抽選（AWSIM の統計モード）・IID 抽選が発行する試行には、入力の列として
+`acquisition`（`exploration` / `independent`）、独立抽選の入力法則 `acquisition_law`、固定条件の要約 `condition_signature` が入ります
+（[contracts/acquisition.py](../../contracts/acquisition.py)）。列のない旧データは `unknown` で、`reason` の文言からは推測しません。
+そのため `--dkw-pure-smc`（領域の一様抽選）は、この実行と同じ入力法則・固定条件で `independent` と記録された行だけを使います。
+**この変更より前に集めた一様標本は `unknown` になり、`--dkw-pure-smc` の評価には入りません。** PRISM の固定パラメータ DKW は従来どおり `SMC` の印で選びます。
+旧データは、実験の保存済みコマンド（`command.sh`）から取得条件が確かめられる場合に限って、別ファイルへ移行できます（元の CSV は変更しません）。
+
+```bash
+python3 -m tools.maintenance.annotate_acquisition \
+  --command results/<run>/command.sh --dataset results/<run>/uturn_dataset.csv \
+  --output migrated/<run>_uturn_dataset.csv
+```
+
+司令塔と同じ引数解析でコマンドを読み、統計モードの一様抽選は `independent`、GP 探索は `exploration` として、新しいコードが発行時に付けるのと同じ値を付けます。
+`replay`・`--resume-from`・過去の結果から範囲を決めた名前付き領域・複数の実験ID・範囲外の入力は確かめられないので、理由を出して付けません（終了コード 2）。
+根拠（コマンドとデータのハッシュ、件数）は `<output>.manifest.json` に残ります。
+KDE の重みで再利用した結果の停止理由には `approximate` が付きます。
+
+**KDE 近似と独立標本の DKW を並べて出す。** どの対象のデータセットでも、同じ共通の評価（`DKWService`）を通します。
+
+```bash
+python3 -m tools.analysis.kde_reuse_evaluation --dataset gp/ds.csv --dataset iid/ds.csv \
+  --features x0 --metric x_terminal --bounds '{"x0": [-2, 2]}' --q 0.05 --output kde.json
+```
+
+`kde_approximate`（探索・独立・不明の行を密度比で重み付けした近似。保証なし）と `independent_dkw`（この法則からの独立標本だけ。
+DKW の保証あり）を分けて出し、それぞれ使った行数を取得方式ごとに数え、有効標本数は実件数とは別に記録します。
+IID 側の固定条件は `--param` で GP の設定と同じ値を渡します（`condition_signature` が一致したかを出力で確かめます）。
+
+**KDE の重みと範囲の端。** 重みは、評価範囲の一様分布を標本と同じカーネルでならした密度と、標本の推定密度の比です（2026-12-20）。
+範囲の端ではカーネルの一部が範囲の外に出るため、標本の推定密度だけでは端の近くで小さくなり、その行に重みが偏ります。
+目標の側も同じカーネルでならすと、外に出る分が両方で同じだけ失われ、比では打ち消されます。
+評価範囲は、評価する範囲が全入力を覆っていればそれを、そうでなければ対象の入力範囲（`PARAM_RANGES`）を使います。
+どちらも得られない場合は従来の重み（推定密度の逆数）のままで、以前の結果を再現できます。
+帯域は標本数の $N^{-1/(d+4)}$ に比例してしか小さくならないため、入力の次元が高いほど、探索の集中による近似の偏りは残りやすくなります。
+
+**GP が境界のない場所を選ぶことがある。** 雑音0の OU で、「Boundary 0.5」の選点の 32%（254 点中 81 点）が、同じラベルの点にはさまれた偽の交差にありました。
+主な原因は、階段状の判定に合わせて長さスケールがデータの間隔より短くなること、事前平均 0 が偽の交差を事象ありの側に寄せることです。
+記録と切り分けは [docs/validation/gp_spurious_boundary_ou.md](../validation/gp_spurious_boundary_ou.md)、診断は `tools/analysis/diagnose_gp_boundary_crossings.py` です。
 
 ---
 
@@ -362,7 +417,10 @@ python3 tools/analysis/validate_dynamics_against_awsim.py \
 
 This tool recomputes the AWSIM-side TTC with the same code as the ODE (`awsim_min_ttc`).
 The CVM value from `AW_Kinematics_Extractor` is kept for reference in the `awsim_min_ttc_extractor` column.
-That extractor rotates the world-frame `twist` by the yaw a second time, so it is not used as the reference for comparison.
+The reference for comparison is `awsim_min_ttc`, computed in the same way as the ODE.
+
+The extractor used to rotate the world-frame `twist` by the yaw a second time (fixed on 2026-12-18).
+In outputs made before the fix, the values of `awsim_min_ttc_extractor` above 0 s (including `inf`, no predicted contact) still carry this error.
 
 ## Recalibration
 
@@ -468,3 +526,64 @@ python3 run_worker_v2.py \
 
 With all noise set to 0, the result is identical to the ODE. The noise magnitudes have not yet been calibrated against real data,
 so treat SDE collision rates as a sensitivity analysis, not as real-world probabilities.
+
+### Shared GP exploration and KDE evaluation (`ou_scalar`)
+
+With `--mode explore` and no `--param`, `ou_scalar` selects `x0` with the same shared GP exploration as AWSIM and `known_region`.
+The fixed conditions (model, step, horizon, event) are in [targets/dynamics/exploration/ou_scalar.py](../../targets/dynamics/exploration/ou_scalar.py);
+the noise-free version is `--config-module targets.dynamics.exploration.ou_scalar_noise_free` (the true boundary is `x0 = 0`).
+The SDE `sde_seed` comes from the experiment seed and the trial index through a random stream reserved for the noise (separate from
+the stream that draws candidate points). Only successful trials are used for training.
+
+```bash
+python3 run_orchestrator_v2.py --target dynamics --case-kind ou_scalar --mode explore --no-focus-points \
+  --max-samples 60 --seed 11 --output gp/rec.jsonl --dataset-csv gp/ds.csv --dynamics-output-root gp/dyn
+```
+
+**How each trial was acquired is recorded.** Trials issued by the GP exploration, the region sampling (AWSIM statistical modes), and
+the IID sampling carry three input columns: `acquisition` (`exploration` / `independent`), the input law of an independent draw
+`acquisition_law`, and a summary of the fixed conditions `condition_signature` ([contracts/acquisition.py](../../contracts/acquisition.py)).
+Older data without these columns is `unknown`; it is not guessed from the `reason` text. `--dkw-pure-smc` (uniform region sampling)
+therefore uses only rows recorded as `independent` with the same input law and fixed conditions as the run.
+**Uniform samples collected before this change are `unknown` and are not used by `--dkw-pure-smc`.** PRISM fixed-parameter DKW still
+selects rows by the `SMC` mark. Older data can be migrated to a separate file only when the saved command of the experiment
+(`command.sh`) confirms how it was acquired (the original CSV is not changed).
+
+```bash
+python3 -m tools.maintenance.annotate_acquisition \
+  --command results/<run>/command.sh --dataset results/<run>/uturn_dataset.csv \
+  --output migrated/<run>_uturn_dataset.csv
+```
+
+The tool reads the command with the orchestrator's own argument parser and marks uniform region sampling of a statistical mode as
+`independent` and GP exploration as `exploration`, the same values the new code writes when it issues a trial. It does not mark
+rows it cannot confirm (`replay`, `--resume-from`, named regions whose ranges came from earlier results, several experiment IDs,
+inputs outside the range), and says why (exit code 2). The evidence (hashes of the command and the data, counts) is kept in
+`<output>.manifest.json`. Results reused with KDE weights carry `approximate` in the stop reason.
+
+**KDE approximation and independent-sample DKW side by side.** Datasets of any target go through the same shared evaluation
+(`DKWService`).
+
+```bash
+python3 -m tools.analysis.kde_reuse_evaluation --dataset gp/ds.csv --dataset iid/ds.csv \
+  --features x0 --metric x_terminal --bounds '{"x0": [-2, 2]}' --q 0.05 --output kde.json
+```
+
+The output keeps `kde_approximate` (exploration, independent, and unknown rows weighted by a density ratio; no guarantee) apart
+from `independent_dkw` (independent samples from this law only; DKW guarantee), counts the rows each one used by acquisition, and
+records the effective sample size separately from the row count. Pass the fixed conditions of the IID side with `--param`, with the
+same values as the GP settings (the output shows whether `condition_signature` matched).
+
+**KDE weights at the edges of the range.** The weight is the ratio of the uniform law on the evaluation range, smoothed with the
+same kernel as the samples, to the estimated density of the samples (2026-12-20). Near an edge part of the kernel falls outside the
+range, so the estimated density of the samples alone is too small there and rows near the edge would get too much weight.
+Smoothing the target in the same way loses the same mass on both sides, which cancels in the ratio. The evaluation range is the
+evaluated bounds when they cover every input, otherwise the target's input ranges (`PARAM_RANGES`). Without either, the former
+weights (the inverse of the estimated density) are kept, so earlier results can be reproduced. The bandwidth shrinks only as
+$N^{-1/(d+4)}$, so with more input dimensions the bias from the concentration of the exploration is more likely to remain.
+
+**The GP can pick places with no boundary.** On the noise-free OU model, 32% of the "Boundary 0.5" picks (81 of 254) were at
+spurious crossings between points with the same label. The main causes are a length scale that shrinks below the spacing of the
+data to fit the step-shaped labels, and a prior mean of 0 that moves spurious crossings toward the event side. The record and the
+analysis are in [docs/validation/gp_spurious_boundary_ou.md](../validation/gp_spurious_boundary_ou.md) (Japanese only); the
+diagnosis tool is `tools/analysis/diagnose_gp_boundary_crossings.py`.

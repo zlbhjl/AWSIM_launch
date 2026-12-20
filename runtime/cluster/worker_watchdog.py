@@ -67,7 +67,9 @@ class StaleWorkerRestarter:
         self.gpu_healthy_since: dict[str, float] = {}
         self.gpu_quarantined: set[str] = set()
         self.gpu_terminal_quarantine: set[str] = set()
-        nodes_by_worker_id = self._build_nodes_by_worker_id(cluster_manager.nodes)
+        nodes_by_worker_id = self._build_nodes_by_worker_id(
+            self._nodes_launch_may_start(cluster_manager, cluster_config)
+        )
         node_resolver = getattr(cluster_manager, "resolve_node_for_launch", None)
         if callable(node_resolver):
             nodes_by_worker_id = {
@@ -538,6 +540,29 @@ class StaleWorkerRestarter:
         queue_size = int(snapshot.get("queue_size", 0) or 0)
         in_flight_count = int(snapshot.get("in_flight_count", 0) or 0)
         return queue_size > 0 or in_flight_count > 0
+
+    @staticmethod
+    def _nodes_launch_may_start(
+        cluster_manager: ClusterManager,
+        cluster_config: ClusterLaunchConfig,
+    ) -> dict[str, Mapping[str, object]]:
+        """The nodes ClusterManager.launch_workers would start a container on.
+
+        Disabled nodes, and the master node when the host-side worker takes its place
+        (--with-host-worker), are never watched: an exited container of an earlier run
+        there must not be restarted into this run.
+        """
+        master_ip = getattr(cluster_manager, "master_ip", None)
+        return {
+            name: node
+            for name, node in cluster_manager.nodes.items()
+            if node.get("enabled", True)
+            and not (
+                getattr(cluster_config, "with_host_worker", False)
+                and master_ip is not None
+                and node.get("ip") == master_ip
+            )
+        }
 
     @staticmethod
     def _build_nodes_by_worker_id(

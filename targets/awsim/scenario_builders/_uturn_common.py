@@ -39,8 +39,27 @@ def resolve_uturn_params(
         "npc_init_offset": profile["npc_init_offset"],
         "uturn_next_lane": profile["uturn_next_lane"],
         "acceleration": profile["acceleration"],
-        "npc_start_speed_ratio": band.get("npc_start_speed_ratio", 1.0),
+        "npc_start_speed_ratio": npc_start_speed_ratio_for(
+            ego_speed=dynamic_params["ego_speed"],
+            band=band,
+        ),
     }
+
+
+def npc_start_speed_ratio_for(*, ego_speed: float, band: Mapping[str, object]) -> float:
+    """Ratio of the target ego speed at which the NPC starts.
+
+    A band with ``npc_start_speed_margin_mps`` starts the NPC when the ego reaches
+    (target - margin) m/s, the trigger of the pre-2026-08-28 AWSIMScriptPy
+    (``av_speed >= _ego_speed - 0.2``); otherwise the band's fixed ratio is used.
+    """
+    margin = band.get("npc_start_speed_margin_mps")
+    if margin is None:
+        return float(band.get("npc_start_speed_ratio", 1.0))
+    v_ego = float(ego_speed) / 3.6
+    if v_ego <= 0:
+        return 0.0
+    return max(v_ego - float(margin), 0.0) / v_ego
 
 
 def select_profile(

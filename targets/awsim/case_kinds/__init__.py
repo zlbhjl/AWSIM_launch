@@ -5,7 +5,7 @@ from types import ModuleType
 
 
 DEFAULT_CASE_KIND_PACKAGE = "targets.awsim.case_kinds"
-SUPPORTED_SCENARIO_PROFILES = ("legacy", "autoware171")
+SUPPORTED_SCENARIO_PROFILES = ("legacy", "autoware171", "autoware0412_july")
 
 
 def build_default_case_kind_module_name(

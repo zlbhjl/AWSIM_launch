@@ -798,7 +798,9 @@
         "dkw_mode": {
           "base_samples": 50,
           "case_kind": "uturn",
+          "condition_signature": "a4e85e579b1cfe20",
           "config_module_name": "targets.awsim.case_kinds.uturn",
+          "evaluation_law": "{\"bounds\":{\"dx0\":[10.0,25.0],\"ego_speed\":[30.0,40.0],\"npc_speed\":[10.0,25.0]},\"distribution\":\"uniform\",\"region\":\"custom\"}",
           "max_samples": 10,
           "minimum_value": 0.0,
           "param_names": [
@@ -956,7 +958,9 @@
         "dkw_mode": {
           "base_samples": 50,
           "case_kind": "uturn",
+          "condition_signature": "a4e85e579b1cfe20",
           "config_module_name": "targets.awsim.case_kinds.uturn",
+          "evaluation_law": "{\"bounds\":{\"dx0\":[10.0,25.0],\"ego_speed\":[30.0,40.0],\"npc_speed\":[10.0,25.0]},\"distribution\":\"uniform\",\"region\":\"custom\"}",
           "max_samples": 10,
           "minimum_value": 0.0,
           "param_names": [
@@ -1025,7 +1029,9 @@
         "dkw_mode": {
           "base_samples": 50,
           "case_kind": "uturn",
+          "condition_signature": "a4e85e579b1cfe20",
           "config_module_name": "targets.awsim.case_kinds.uturn",
+          "evaluation_law": "{\"bounds\":{\"dx0\":[10.0,25.0],\"ego_speed\":[30.0,40.0],\"npc_speed\":[10.0,25.0]},\"distribution\":\"uniform\",\"region\":\"custom\"}",
           "max_samples": 10,
           "minimum_value": 0.0,
           "param_names": [
@@ -1094,7 +1100,9 @@
         "dkw_mode": {
           "base_samples": 50,
           "case_kind": "uturn",
+          "condition_signature": "a4e85e579b1cfe20",
           "config_module_name": "targets.awsim.case_kinds.uturn",
+          "evaluation_law": "{\"bounds\":{\"dx0\":[10.0,25.0],\"ego_speed\":[30.0,40.0],\"npc_speed\":[10.0,25.0]},\"distribution\":\"uniform\",\"region\":\"custom\"}",
           "max_samples": 10,
           "minimum_value": 0.0,
           "param_names": [
@@ -1587,7 +1595,9 @@
         "dkw_mode": {
           "base_samples": 50,
           "case_kind": "uturn",
+          "condition_signature": "a4e85e579b1cfe20",
           "config_module_name": "targets.awsim.case_kinds.uturn",
+          "evaluation_law": "{\"bounds\":{\"dx0\":[10.0,25.0],\"ego_speed\":[30.0,40.0],\"npc_speed\":[10.0,25.0]},\"distribution\":\"uniform\",\"region\":\"custom\"}",
           "max_samples": 10,
           "minimum_value": 0.0,
           "param_names": [

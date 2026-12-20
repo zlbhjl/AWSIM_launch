@@ -1,11 +1,11 @@
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
 import numpy as np
 import pandas as pd
-from scipy.stats import gaussian_kde
+from scipy.stats import gaussian_kde, qmc
 from sklearn.preprocessing import StandardScaler
 
 from contracts.evaluation import EvaluationRecord
@@ -57,6 +57,19 @@ def _ensure_data_frame(
     return records_to_data_frame(data)
 
 
+def resolve_kde_reference_bounds(
+    feature_names: Sequence[str] | None,
+    request_bounds: Mapping[str, tuple[float, float]] | None,
+    default: Mapping[str, tuple[float, float]] | None,
+) -> dict[str, tuple[float, float]] | None:
+    """The box whose uniform law the KDE weights target: the evaluated bounds when
+    they cover every input, otherwise ``default`` (the target's input ranges)."""
+    names = list(feature_names or [])
+    if request_bounds and names and all(name in request_bounds for name in names):
+        return {name: tuple(request_bounds[name]) for name in names}
+    return dict(default) if default else None
+
+
 def _resolve_target_width(request: StatisticalRequest, epsilon: float | None) -> float | None:
     if request.target_width is not None:
         return request.target_width
@@ -68,6 +81,12 @@ def _resolve_target_width(request: StatisticalRequest, epsilon: float | None) ->
 @dataclass(slots=True)
 class DKWService:
     feature_names: list[str] | None = None
+    # Input ranges of the law the KDE weights reweight toward (uniform on this box).
+    # A request's own bounds, when they cover every input, take precedence.
+    kde_reference_bounds: dict[str, tuple[float, float]] | None = None
+
+    def _kde_reference(self, request_bounds: Mapping[str, tuple[float, float]] | None):
+        return resolve_kde_reference_bounds(self.feature_names, request_bounds, self.kde_reference_bounds)
 
     def evaluate_request(
         self,
@@ -94,6 +113,7 @@ class DKWService:
         df = _ensure_data_frame(data)
         has_any_rows = df is not None and not df.empty
         has_target_column = bool(has_any_rows and request.metric in df.columns)
+        kde_diagnostics: dict[str, object] = {}
         result = calculate_quantile_with_dkw(
             df,
             target_column=request.metric,
@@ -105,6 +125,8 @@ class DKWService:
             use_kde_weighting=use_kde_weighting,
             feature_names=self.feature_names,
             minimum_value=resolved_minimum_value,
+            diagnostics=kde_diagnostics,
+            kde_reference_bounds=self._kde_reference(request.bounds) if use_kde_weighting else None,
         )
         target_width = _resolve_target_width(request, epsilon)
         if not result:
@@ -119,12 +141,19 @@ class DKWService:
                     next_action="collect_more_samples",
                     diagnostics={
                         "status": "pending",
-                        "message": "Fewer than 2 DKW samples are available yet.",
+                        # A KDE that cannot be estimated yet (too few rows for the inputs'
+                        # dimension, a constant input) also waits; its cause is reported.
+                        "message": (
+                            f"KDE weights could not be computed yet: {kde_diagnostics['kde_message']}"
+                            if kde_diagnostics.get("kde_message")
+                            else "Fewer than 2 DKW samples are available yet."
+                        ),
                         "q": q,
                         "confidence": request.confidence,
                         "region": region,
                         "use_kde_weighting": use_kde_weighting,
                         "target_width": target_width,
+                        **kde_diagnostics,
                     },
                 )
             return StatisticalReport(
@@ -143,6 +172,7 @@ class DKWService:
                     "region": region,
                     "use_kde_weighting": use_kde_weighting,
                     "target_width": target_width,
+                    **kde_diagnostics,
                 },
             )
 
@@ -181,6 +211,7 @@ class DKWService:
                 "stage_target_samples": resolved_stage_target_samples,
                 "minimum_value": resolved_minimum_value,
                 "filtered_df": result["filtered_df"],
+                **kde_diagnostics,
             },
         )
 
@@ -287,6 +318,135 @@ def classify_dkw_guarantee(
     return DKW_GUARANTEE_DKW
 
 
+KDE_OK = "ok"
+KDE_MISSING_INPUTS = "missing_inputs"
+KDE_TOO_FEW_ROWS = "too_few_rows"
+KDE_SINGULAR = "singular_covariance"
+KDE_FAILED = "failed"
+
+
+KDE_MISSING_REFERENCE = "missing_reference_bounds"
+KDE_REFERENCE_POINTS_LOG2 = 14  # 16,384 quasi-random points of the reference law
+
+
+@dataclass(frozen=True)
+class KDEWeights:
+    """Normalised density-ratio weights of the rows in ``index`` (``None`` when they could not be computed)."""
+
+    weights: np.ndarray | None
+    index: pd.Index
+    status: str
+    message: str = ""
+    dropped_rows: int = 0
+    reference: str = "none"
+
+    def describe(self) -> dict[str, object]:
+        out: dict[str, object] = {"kde_status": self.status, "kde_rows": int(len(self.index)),
+                                  "kde_dropped_rows": int(self.dropped_rows), "kde_reference": self.reference}
+        if self.message:
+            out["kde_message"] = self.message
+        if self.weights is not None:
+            out["kde_max_weight"] = float(np.max(self.weights))
+            out["kde_effective_sample_size"] = float(1.0 / np.sum(self.weights**2))
+        return out
+
+
+def _gaussian_kernel_mean(points: np.ndarray, centres: np.ndarray, covariance: np.ndarray) -> np.ndarray:
+    """Mean over ``centres`` (d x m) of the Gaussian kernel with ``covariance`` at ``points`` (d x n)."""
+    chol = np.linalg.cholesky(covariance)
+    y = np.linalg.solve(chol, points)
+    z = np.linalg.solve(chol, centres)
+    y_sq = np.sum(y**2, axis=0)[:, None]
+    total = np.zeros(points.shape[1])
+    for start in range(0, z.shape[1], 1024):
+        block = z[:, start:start + 1024]
+        sq = np.maximum(y_sq + np.sum(block**2, axis=0)[None, :] - 2.0 * (y.T @ block), 0.0)
+        total += np.exp(-0.5 * sq).sum(axis=1)
+    norm = (2.0 * np.pi) ** (points.shape[0] / 2.0) * np.prod(np.diag(chol))
+    return total / (z.shape[1] * norm)
+
+
+def kde_inverse_density_weights(
+    frame: pd.DataFrame,
+    feature_names: Sequence[str],
+    *,
+    reference_bounds: Mapping[str, tuple[float, float]] | None = None,
+    reference_seed: int = 0,
+) -> KDEWeights:
+    """Weights that reweight rows toward a uniform input law (an approximation).
+
+    The inputs are standardised and their density ``q`` is estimated with a
+    Gaussian KDE. The weight of a row is the density ratio ``p / q`` of the
+    target law ``p`` to the law the rows were drawn from, clipped at the 99th
+    percentile and normalised to sum to one.
+
+    With ``reference_bounds`` the target law is uniform on that box, and ``p``
+    is smoothed with the same kernel as ``q`` (its density is the mean kernel
+    over quasi-random points of the box). The KDE of ``q`` loses the kernel
+    mass that falls outside the input range, so rows near an edge would get too
+    much weight; smoothing ``p`` in the same way loses the same mass, which
+    cancels in the ratio.
+
+    Without ``reference_bounds`` the target is uniform over the rows' span and
+    ``p`` is taken as constant (``1 / q``), which over-weights rows near the
+    edges of the input range. This is kept to reproduce earlier results.
+
+    Rows with a missing or non-numeric input are left out (``dropped_rows``).
+    The status says why no weights could be computed.
+    """
+    names = list(feature_names)
+    missing = [name for name in names if name not in frame.columns]
+    if missing:
+        return KDEWeights(None, pd.Index([]), KDE_MISSING_INPUTS, f"input columns missing: {missing}",
+                          dropped_rows=len(frame))
+    inputs = frame[names].apply(pd.to_numeric, errors="coerce")
+    complete = inputs.dropna()
+    dropped = int(len(inputs) - len(complete))
+    if complete.empty:
+        return KDEWeights(None, complete.index, KDE_MISSING_INPUTS, "no row has every input", dropped)
+    if len(complete) < 2:
+        return KDEWeights(None, complete.index, KDE_TOO_FEW_ROWS, "a KDE needs at least 2 rows", dropped)
+    box: np.ndarray | None = None
+    if reference_bounds is not None:
+        absent = [name for name in names if name not in reference_bounds]
+        if absent:
+            return KDEWeights(None, complete.index, KDE_MISSING_REFERENCE,
+                              f"reference bounds missing for: {absent}", dropped)
+        box = np.array([[float(reference_bounds[name][0]), float(reference_bounds[name][1])] for name in names])
+        if not np.all(np.isfinite(box)) or np.any(box[:, 1] <= box[:, 0]):
+            return KDEWeights(None, complete.index, KDE_MISSING_REFERENCE,
+                              f"reference bounds must be finite with low < high: {dict(reference_bounds)}", dropped)
+    try:
+        scaler = StandardScaler().fit(complete.values)
+        x_scaled = scaler.transform(complete.values).T
+        kde = gaussian_kde(x_scaled)
+        if box is None:
+            density = np.clip(kde.evaluate(x_scaled), 1e-10, None)
+            weights = 1.0 / density
+            reference = "none"
+        else:
+            unit = qmc.Sobol(d=len(names), scramble=True, seed=reference_seed).random_base2(KDE_REFERENCE_POINTS_LOG2)
+            points = box[:, 0] + unit * (box[:, 1] - box[:, 0])
+            reference_scaled = scaler.transform(points).T
+            covariance = np.asarray(kde.covariance, dtype=float)
+            density = np.clip(_gaussian_kernel_mean(x_scaled, x_scaled, covariance), 1e-10, None)
+            weights = _gaussian_kernel_mean(x_scaled, reference_scaled, covariance) / density
+            reference = "uniform_box"
+    except np.linalg.LinAlgError as exc:
+        return KDEWeights(None, complete.index, KDE_SINGULAR,
+                          f"the inputs' covariance is singular (an input is constant or inputs are collinear): {exc}",
+                          dropped)
+    except Exception as exc:  # noqa: BLE001 - reported, not raised (the caller reports no interval)
+        return KDEWeights(None, complete.index, KDE_FAILED, f"{type(exc).__name__}: {exc}", dropped)
+    clip_value = np.percentile(weights, 99)
+    weights = np.clip(weights, 0.0, clip_value)
+    total = float(np.sum(weights))
+    if not total > 0.0:
+        return KDEWeights(None, complete.index, KDE_FAILED, "every row lies outside the reference bounds", dropped)
+    weights = weights / total
+    return KDEWeights(weights, complete.index, KDE_OK, dropped_rows=dropped, reference=reference)
+
+
 def calculate_dkw_bounds(
     df: pd.DataFrame | None,
     *,
@@ -298,7 +458,18 @@ def calculate_dkw_bounds(
     use_kde_weighting: bool = False,
     feature_names: Sequence[str] | None = None,
     minimum_value: float | None = None,
+    diagnostics: dict[str, object] | None = None,
+    kde_reference_bounds: Mapping[str, tuple[float, float]] | None = None,
 ) -> dict[str, object] | None:
+    """The (weighted) empirical CDF of ``target_column`` and its DKW band.
+
+    With ``use_kde_weighting`` the rows are weighted by the inverse of their
+    input density estimated by KDE (:func:`kde_inverse_density_weights`), toward
+    the uniform law on ``kde_reference_bounds`` when given; the weights are
+    estimated and clipped, so the band is an approximation. A
+    ``diagnostics`` dict, when given, receives the KDE status (why the weights
+    could not be computed, if they could not).
+    """
     if df is None or df.empty or target_column not in df.columns:
         return None
 
@@ -340,24 +511,17 @@ def calculate_dkw_bounds(
     if use_kde_weighting and sample_size > 1:
         if not feature_names:
             raise ValueError("feature_names is required when use_kde_weighting=True")
+        kde = kde_inverse_density_weights(
+            filtered_df.loc[valid_indices], feature_names, reference_bounds=kde_reference_bounds
+        )
+        if diagnostics is not None:
+            diagnostics.update(kde.describe())
+        if kde.weights is None:
+            return None
         try:
-            x_params = filtered_df.loc[valid_indices, list(feature_names)].copy()
-            for column in feature_names:
-                x_params[column] = pd.to_numeric(x_params[column], errors="coerce")
-            x_params = x_params.dropna(subset=list(feature_names))
-            if x_params.empty:
-                return None
-            data = data.loc[x_params.index]
+            data = data.loc[kde.index]
             y_values = data.values
-            if len(y_values) == 0:
-                return None
-            x_scaled = StandardScaler().fit_transform(x_params.values).T
-            kde = gaussian_kde(x_scaled)
-            density = np.clip(kde.evaluate(x_scaled), 1e-10, None)
-            weights = 1.0 / density
-            clip_value = np.percentile(weights, 99)
-            weights = np.clip(weights, 0.0, clip_value)
-            weights /= np.sum(weights)
+            weights = kde.weights
 
             sort_idx = np.argsort(y_values)
             x_sorted = y_values[sort_idx]
@@ -400,6 +564,8 @@ def calculate_quantile_with_dkw(
     use_kde_weighting: bool = False,
     feature_names: Sequence[str] | None = None,
     minimum_value: float | None = None,
+    diagnostics: dict[str, object] | None = None,
+    kde_reference_bounds: Mapping[str, tuple[float, float]] | None = None,
 ) -> dict[str, object] | None:
     dkw_bounds = calculate_dkw_bounds(
         df,
@@ -411,6 +577,8 @@ def calculate_quantile_with_dkw(
         use_kde_weighting=use_kde_weighting,
         feature_names=feature_names,
         minimum_value=minimum_value,
+        diagnostics=diagnostics,
+        kde_reference_bounds=kde_reference_bounds,
     )
     if dkw_bounds is None:
         return None
@@ -496,6 +664,7 @@ def evaluate_and_summarize_dkw_multiple(
     vocabulary: RegionVocabulary | None = None,
     bounds: dict[str, tuple[float, float]] | None = None,
     feature_names: Sequence[str] | None = None,
+    kde_reference_bounds: Mapping[str, tuple[float, float]] | None = None,
 ) -> dict[str, object]:
     if df is None or df.empty or len(df) < 2:
         return {"status": "error", "message": "評価対象のデータが不足しています(2件以上必要)。"}
@@ -515,6 +684,7 @@ def evaluate_and_summarize_dkw_multiple(
             vocabulary=vocabulary,
             bounds=bounds,
             feature_names=feature_names,
+            kde_reference_bounds=kde_reference_bounds,
         )
         if not bounds_result:
             return {
@@ -576,6 +746,10 @@ def evaluate_statistical_request_multiple_summary(
 
 
 __all__ = [
+    "KDEWeights",
+    "KDE_MISSING_REFERENCE",
+    "resolve_kde_reference_bounds",
+    "kde_inverse_density_weights",
     "DKW_GUARANTEE_APPROXIMATE_KDE",
     "DKW_GUARANTEE_APPROXIMATE_SEQUENTIAL",
     "DKW_GUARANTEE_APPROXIMATE_SEQUENTIAL_KDE",

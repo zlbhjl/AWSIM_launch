@@ -21,7 +21,7 @@ from orchestration.fixed_parameter_dkw import (
 )
 from runtime.cluster.host_worker import HostWorkerConfig, HostWorkerManager
 from runtime.cluster.ray_queue import TaskQueue
-from runtime.cluster.task_queue_gateway import TaskQueueGateway
+from runtime.cluster.task_queue_gateway import CASE_META_KEY, TaskQueueGateway
 from runtime.repository.strategy_dataset import StrategyDatasetRepository
 from targets.registry import get_target_plugin
 from targets.statistical import (
@@ -247,8 +247,15 @@ class OrchestratorConfig:
     run_inline_worker: bool = True
     with_host_worker: bool = False
     headless_host: bool = False
+    # Passed to the host-side worker, so a host run matches the container workers (target=awsim).
+    fresh_infra_per_sample: bool = False
+    record_gpu: bool = False
+    record_system: bool = False
+    # Trace directory of the host-side worker (AW_OUTPUT_DIR); None keeps ~/simulation_traces_host.
+    host_output_dir: str | None = None
     poll_interval_sec: float = 2.0
     cache_size: int | None = None
+    gp_batch_update: bool = False
 
 
 def build_task_payload(test_case: TestCase) -> dict[str, object]:
@@ -278,6 +285,8 @@ def build_task_payload(test_case: TestCase) -> dict[str, object]:
     for key in carried:
         if key in test_case.meta:
             payload[key] = test_case.meta[key]
+    if "gp_batch" in test_case.meta:
+        payload[CASE_META_KEY] = dict(test_case.meta)
     return payload
 
 
@@ -397,6 +406,11 @@ class Orchestrator:
         resume_state = self.resume_service.prepare(self._build_resume_config(config))
         self.queue_gateway.set_start_counts(resume_state.last_loop_num)
         strategy = self._build_strategy(config)
+        if config.gp_batch_update:
+            if not callable(getattr(strategy, "set_batch_results", None)):
+                raise ValueError("--gp-batch-update requires a GP exploration strategy")
+            # The strategist applies this limit after settling the final batch.
+            config = replace(config, max_strategy_cases=None)
         worker_summaries: list[dict[str, object]] = []
         worker_exit_code = 0
         enqueued = 0
@@ -930,6 +944,10 @@ class Orchestrator:
             dkw_simultaneous=config.dkw_simultaneous,
             ext_mode=config.ext_mode,
             headless=config.headless_host,
+            fresh_infra_per_sample=config.fresh_infra_per_sample,
+            record_gpu=config.record_gpu,
+            record_system=config.record_system,
+            output_dir=config.host_output_dir,
             shared_store_actor_name=config.shared_store_actor_name,
             shared_store_namespace=config.shared_store_namespace or "awsim_cluster",
             shared_store_address=config.shared_store_address,
@@ -1019,6 +1037,10 @@ class Orchestrator:
         high_water = self._resolve_queue_high_water(config)
         stop_reason = ""
         self._sync_strategy_retries(strategy, config, snapshot)
+        if config.gp_batch_update:
+            if "gp_batch_results" not in snapshot:
+                raise RuntimeError("The task queue does not support GP batch completion tracking")
+            strategy.set_batch_results(snapshot["gp_batch_results"])
         while queue_size < high_water and self._can_request_more_cases(config, enqueued):
             test_case = strategy.next_test_case()
             if test_case is None:

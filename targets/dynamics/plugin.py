@@ -39,6 +39,35 @@ class DynamicsPlugin:
         )
 
 
+    def select_strategy(self, config):
+        """The shared GP exploration for ``--mode explore`` without ``--param`` on a model with settings.
+
+        Every other configuration keeps its previous strategy (statistical modes,
+        a single case from ``--param``).
+        """
+        from targets.dynamics.exploration.spec import EXPLORATION_SETTINGS
+
+        if config.run_mode == "explore" and not config.params and config.case_kind in EXPLORATION_SETTINGS:
+            return "gp_exploration"
+        return None
+
+    @property
+    def strategies(self):
+        from orchestration.exploration.builder import build_gp_exploration_strategy, gp_exploration_target_total
+        from orchestration.strategy_registry import StrategySpec
+
+        def build(orchestrator, config):
+            import dataclasses
+
+            from targets.dynamics.exploration.spec import DYNAMICS_EXPLORATION_SPEC, EXPLORATION_SETTINGS
+
+            # Without --config-module the label is this plugin's default; use the model's settings.
+            if config.config_module == self.default_config_module(config.case_kind):
+                config = dataclasses.replace(config, config_module=EXPLORATION_SETTINGS[config.case_kind])
+            return build_gp_exploration_strategy(orchestrator, config, spec=DYNAMICS_EXPLORATION_SPEC)
+
+        return {"gp_exploration": StrategySpec(build, target_total=gp_exploration_target_total)}
+
     def iid_statistical_metrics(self, config) -> dict[str, object]:
         model_id, adapter = resolve_dynamics_model(dict(config.params), config.case_kind, case_kind_explicit=False)
         if model_id == "uturn":

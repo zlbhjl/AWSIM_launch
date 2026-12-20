@@ -291,10 +291,11 @@ actor原点から幾何中心へのoffsetを含む校正式で中心間距離へ
 向き付き矩形のSeparating Axis Testを既定とし、旧中心距離判定は明示指定時だけ利用する。
 
 TTCは、各観測時点から5秒先まで0.1秒刻みで等速直線移動したOBBが最初に重なる時刻とする。
-AWSIMとの比較では、AWSIM trace側にも同じコード（`_cvm_obb_ttc`）を適用する。AWSIMの
-`twist.linear` は既にワールド座標系であるが、`AW_Kinematics_Extractor` のCVM/CTRVモードは
-これをyawで再回転するため、その `min_ttc` は比較の基準にしない（参考値
-`awsim_min_ttc_extractor` として保存のみ）。車体間距離は中心間距離の `min_distance` とは別に、
+AWSIMとの比較では、計算方法をそろえるため、AWSIM trace側にも同じコード（`_cvm_obb_ttc`）を適用する。
+`AW_Kinematics_Extractor` の `min_ttc` は比較の基準にせず、参考値 `awsim_min_ttc_extractor` として
+保存する。AWSIMの `twist.linear` は既にワールド座標系であり、extractorもこれを回転させずに使う。
+2026-12-18の修正（b8d67ea）より前のCVM/CTRVモードは、これをyawで再回転していたため、修正前に計算した
+0秒より大きい `min_ttc`（予測なしの `inf` を含む）は正しいとは限らない。車体間距離は中心間距離の `min_distance` とは別に、
 OBBのクリアランス `min_clearance` として出力する。Maudeの離散TTCラベルは別の評価経路として区別して保存する。
 
 AWSIM比較モードでは、AWSIM traceの校正集合から求めた反応遅れ、立上り時間、最大減速度を

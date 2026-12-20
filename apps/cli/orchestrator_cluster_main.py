@@ -287,6 +287,7 @@ def run_cluster_orchestrator(argv: Sequence[str] | None = None) -> int:
         shared_store_address=getattr(args, "shared_store_address", None) or head_address,
         worker_count=worker_count,
         run_inline_worker=False,
+        host_output_dir=host_output_dir_for(getattr(args, "run_id", None)),
     )
     maintenance_callback = build_worker_restarter(
         args, cluster_manager, cluster_launch_config, head_address, gpu_recovery_enabled=gpu_recovery_enabled,
@@ -334,6 +335,12 @@ def run_cluster_orchestrator(argv: Sequence[str] | None = None) -> int:
     )
     print(json.dumps(summary, ensure_ascii=False, default=_json_default))
     return int(summary["worker_exit_code"])
+
+
+def host_output_dir_for(run_id: str | None) -> str | None:
+    """Trace directory of the host-side worker: ~/simulation_traces_host_<run_id>, matching the
+    containers' ~/simulation_traces_sim_worker_<n>_<run_id>. None (no run id) keeps the default."""
+    return f"~/simulation_traces_host_{run_id}" if run_id else None
 
 
 def run_actor_tag(run_id: str | None = None, *, now=None, pid: int | None = None) -> str:

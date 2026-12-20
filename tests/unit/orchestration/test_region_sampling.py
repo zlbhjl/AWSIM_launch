@@ -16,6 +16,16 @@ from orchestration.region_sampling import RegionSamplingStrategy
 from targets.awsim.statistical import AWSIM_REGION_VOCABULARY
 
 
+def _independent_draw(ranges, *, case_kind="uturn"):
+    """The acquisition columns region sampling records for its own uniform draws (contracts/acquisition.py)."""
+    from contracts.acquisition import INDEPENDENT, acquisition_fields, condition_signature, uniform_law
+
+    return acquisition_fields(
+        INDEPENDENT, law=uniform_law(ranges),
+        signature=condition_signature(target="awsim", case_kind=case_kind, fixed_inputs={}, varied=ranges),
+    )
+
+
 def _region_strategy(
     scenario_name, config, *, run_mode, num_candidates=None, binomial_ci_service=None, dkw_service=None,
     sprt_service=None, ebstop_service=None, dkw_bounds=None, dkw_region="custom", dkw_pure_smc=False,
@@ -253,7 +263,8 @@ def test_region_sampling_binomial_ci_uses_region_aware_rejection_sampling() -> N
 def test_region_sampling_dkw_stops_when_report_is_sufficient() -> None:
     class Repo:
         def load_dataset(self):
-            return pd.DataFrame([{"loop_num": 1, "min_ttc": 1.0, "reason": "SMC: Sequential-DKW Sampling (Stage 1)"}])
+            return pd.DataFrame([{"loop_num": 1, "min_ttc": 1.0, "reason": "SMC: Sequential-DKW Sampling (Stage 1)",
+                                  **_independent_draw({"dx0": (10.0, 20.0)})}])
 
     class FakeDKWService:
         def evaluate_request(self, _data, _request):
@@ -286,13 +297,15 @@ def test_region_sampling_dkw_stops_when_report_is_sufficient() -> None:
     payload = strategist.decide_next_target()
 
     assert payload["system_command"] == "stop"
-    assert payload["reason"] == "SMC Verification Complete"
+    # Without --dkw-pure-smc the interval is KDE-weighted, so the reason says it is approximate.
+    assert payload["reason"].startswith("SMC Verification Complete (approximate")
 
 
 def test_region_sampling_dkw_writes_history_record() -> None:
     class Repo:
         def load_dataset(self):
-            return pd.DataFrame([{"loop_num": 4, "min_ttc": 1.0, "reason": "SMC: Sequential-DKW Sampling (Stage 1)"}])
+            return pd.DataFrame([{"loop_num": 4, "min_ttc": 1.0, "reason": "SMC: Sequential-DKW Sampling (Stage 1)",
+                                  **_independent_draw({"dx0": (10.0, 20.0)})}])
 
     class HistoryRepo:
         def __init__(self):
@@ -831,12 +844,13 @@ def test_region_sampler_draws_depend_on_the_seed_only() -> None:
 
 # --- DKW rules replace the samples that give no value (E1 of the paper plan, 2026-11-08) ---
 
-def _composed(repo, rule, *, max_samples, max_attempts=3, **kwargs):
+def _composed(repo, rule, *, max_samples, max_attempts=3, stopping_metric=None, **kwargs):
     from orchestration.region_sampling import ComposedRegionSamplingStrategy
 
     strategy = ComposedRegionSamplingStrategy(
-        stopping_rule=rule, stopping_metric=rule.metric, scenario_name="uturn", config=DKW_CONFIG, target="awsim",
-        run_mode="dkw_fixed" if rule.spec.method == "dkw" else "binomial_ci", dataset_repository=repo,
+        stopping_rule=rule, stopping_metric=stopping_metric or rule.metric, scenario_name="uturn",
+        config=DKW_CONFIG, target="awsim",
+        run_mode="dkw_fixed" if rule.spec.method == "dkw" else rule.spec.method, dataset_repository=repo,
         region_vocabulary=AWSIM_REGION_VOCABULARY, max_samples=max_samples, statistical_history_repository=_Repositories(),
         **kwargs,
     )
@@ -943,3 +957,99 @@ def test_binomial_rule_keeps_the_cap_of_max_samples_issued() -> None:
     assert strategy.next_test_case() is None
     assert strategy.stop_reason == "Statistical sampling reached max_samples=4"
     assert "value_replacement" not in strategy.statistical_report_payload()
+
+
+def test_parallel_binomial_interval_includes_failed_and_lost_samples() -> None:
+    from evaluation.stopping_rules import BinomialSequentialAnytime, anytime_delta, clopper_pearson
+
+    repo = Repo()
+    rule = BinomialSequentialAnytime(metric="c_collision", target_width=0.10, max_samples=4)
+    strategy = _composed(repo, rule, max_samples=4, max_attempts=1)
+    cases = _issue_all(strategy)
+    _result(repo, cases[3], c_collision=1)
+    _result(repo, cases[1], status="timeout")
+    _result(repo, cases[0])
+    assert strategy.next_test_case() is None and strategy.waiting_for_result
+    assert strategy.latest_statistical_report.sample_count == 2
+
+    strategy.abandoned_sample_indexes.add(3)
+    assert strategy.next_test_case() is None and not strategy.waiting_for_result
+    report = strategy.statistical_report_payload()
+    delta = anytime_delta(0.05, 4)
+    expected = (clopper_pearson(1, 4, delta)[0], clopper_pearson(3, 4, delta)[1])
+    assert report["sample_count"] == 4
+    assert report["diagnostics"]["missing_samples"] == 2
+    assert report["estimate"] is None and report["interval"] == pytest.approx(expected)
+    assert report["next_action"] == "stop_max_samples"
+    assert report["diagnostics"]["guarantee"] == "anytime" and "guarantee" not in report
+    _result(repo, cases[2], c_collision=0)  # a late result does not change the reported decision
+    assert strategy.statistical_report_payload() == report
+
+
+def test_stagewise_dkw_waits_for_pending_values_and_counts_terminal_missing_at_the_cap() -> None:
+    from evaluation.stopping_rules import DKWSequentialStagewise
+
+    repo = Repo()
+    rule = DKWSequentialStagewise(
+        metric="min_ttc", target_width=0.15, max_samples=4, base_samples=4, lower_support=0.0,
+        keep_missing=True,
+    )
+    strategy = _composed(repo, rule, max_samples=4, max_attempts=1)
+    cases = _issue_all(strategy)
+    _result(repo, cases[3], min_ttc=0.42)
+    _result(repo, cases[1], status="timeout", min_ttc=0.1)
+    _result(repo, cases[0], min_ttc=0.40)
+
+    assert strategy.next_test_case() is None and strategy.waiting_for_result
+    assert strategy.latest_statistical_report.interval is None
+
+    strategy.abandoned_sample_indexes.add(3)
+    assert strategy.next_test_case() is None and not strategy.waiting_for_result
+    report = strategy.statistical_report_payload()
+    assert report["sample_count"] == 4 and report["diagnostics"]["missing_samples"] == 2
+    assert report["interval"] == (0.0, float("inf")) and report["estimate"] is None
+    assert report["next_action"] == "stop_max_samples"
+    assert report["diagnostics"]["guarantee"] == "anytime" and "value_replacement" not in report
+
+
+def _sprt_with_ordered_prefix(cap):
+    from contracts.statistics import StatisticalRequest
+    from evaluation.sprt import SPRTService
+    from evaluation.stopping_rules import sprt_wald
+
+    request = StatisticalRequest(
+        method="sprt", metric="c_collision", confidence=0.95,
+        options={"p0": 0.10, "p1": 0.35, "beta": 0.05, "max_samples": cap},
+    )
+    return sprt_wald(SPRTService(check_each_sample=True), request)
+
+
+def test_parallel_sprt_checks_every_prefix_when_results_arrive_together() -> None:
+    repo = Repo()
+    strategy = _composed(repo, _sprt_with_ordered_prefix(30), max_samples=30, stopping_metric="c_collision")
+    cases = _issue_all(strategy)
+    for case in reversed(cases[1:]):
+        _result(repo, case, c_collision=int(case.input["sample_index"] <= 3))
+    assert strategy.next_test_case() is None and strategy.waiting_for_result
+
+    _result(repo, cases[0], c_collision=1)
+    assert strategy.next_test_case() is None and not strategy.waiting_for_result
+    report = strategy.statistical_report_payload()
+    assert report["sample_count"] == 3
+    assert report["diagnostics"]["verdict"] == "h1" and report["next_action"] == "stop"
+
+
+def test_parallel_sprt_is_undecided_if_the_ordered_prefix_has_a_terminal_gap() -> None:
+    repo = Repo()
+    strategy = _composed(repo, _sprt_with_ordered_prefix(6), max_samples=6, stopping_metric="c_collision")
+    cases = _issue_all(strategy)
+    for case in cases[:1] + cases[2:]:
+        _result(repo, case, c_collision=1)
+    strategy.abandoned_sample_indexes.add(2)
+
+    assert strategy.next_test_case() is None and not strategy.waiting_for_result
+    report = strategy.statistical_report_payload()
+    assert report["sample_count"] == 1
+    assert report["diagnostics"]["verdict"] == "undecided"
+    assert report["diagnostics"]["missing_sample_index"] == 2 and not report["sufficient"]
+    assert "sample 2" in strategy.stop_reason

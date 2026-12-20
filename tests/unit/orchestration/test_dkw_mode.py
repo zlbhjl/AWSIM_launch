@@ -234,7 +234,8 @@ def test_dkw_mode_runner_saves_samples_on_stop() -> None:
     )
 
     assert payload["system_command"] == "stop"
-    assert payload["reason"] == "SMC Verification Complete"
+    # Without --dkw-pure-smc the interval is KDE-weighted: the stop reason says it is approximate.
+    assert payload["reason"].startswith("SMC Verification Complete (approximate: KDE-weighted")
     assert samples_repo.saved_dkw_samples is not None
     assert list(samples_repo.saved_dkw_samples["dx0"]) == [14.0]
 
@@ -406,3 +407,39 @@ def test_awsim_prism_runner_and_iid_rule_make_the_same_decisions() -> None:
         assert history.last["ess"] == decision.report.sample_count
         assert (history.last["lower_bound"], history.last["upper_bound"]) == decision.report.interval
         assert history.last["estimate"] == decision.report.estimate
+
+
+def test_pure_smc_with_a_law_selects_recorded_independent_draws_not_reason_text() -> None:
+    """--dkw-pure-smc selects rows by the recorded acquisition (docs/targets/dynamics.md)."""
+    from contracts.acquisition import EXPLORATION, INDEPENDENT, acquisition_fields, uniform_law
+
+    law, other_law = uniform_law({"dx0": (10, 20)}), uniform_law({"dx0": (10, 15)})
+    runner = _make_runner(pure_smc=True)
+    runner.set_evaluation_law(law, "sig")
+    frame = pd.DataFrame([
+        {"reason": "SMC: Fixed Sampling (1/3)", "experiment_id": "e", "sample_index": 1,
+         **acquisition_fields(INDEPENDENT, signature="sig", law=law)},
+        {"reason": "SMC: Fixed Sampling (2/3)", "experiment_id": "e", "sample_index": 2,
+         **acquisition_fields(INDEPENDENT, signature="sig", law=law)},
+        {"reason": "SMC: Fixed Sampling (2/3)", "experiment_id": "e", "sample_index": 2,
+         **acquisition_fields(INDEPENDENT, signature="sig", law=law)},  # redelivered
+        {"reason": "SMC: from an older run", "experiment_id": "old", "sample_index": 1},  # acquisition not recorded
+        {"reason": "SMC: narrower law", "experiment_id": "n", "sample_index": 1,
+         **acquisition_fields(INDEPENDENT, signature="sig", law=other_law)},
+        {"reason": "SMC: other conditions", "experiment_id": "o", "sample_index": 1,
+         **acquisition_fields(INDEPENDENT, signature="other", law=law)},
+        {"reason": "STEP2: Boundary 0.5", "experiment_id": "gp", "sample_index": 1,
+         **acquisition_fields(EXPLORATION, signature="sig")},
+    ])
+    selected = runner._select_dataset(frame)
+    assert selected["experiment_id"].tolist() == ["e", "e"]
+    assert selected["sample_index"].tolist() == [1, 2]
+    assert runner._selection["redelivered_duplicates_dropped"] == 1
+    assert runner._has_other_samples(selected) is False
+    assert runner._has_other_samples(frame) is True
+
+
+def test_without_a_law_the_fixed_parameter_dkw_keeps_the_reason_marker() -> None:
+    runner = _make_runner(pure_smc=True)
+    frame = pd.DataFrame([{"reason": "SMC: Sequential-DKW Sampling (Stage 1)"}, {"reason": "STEP2"}])
+    assert runner._select_dataset(frame)["reason"].tolist() == ["SMC: Sequential-DKW Sampling (Stage 1)"]

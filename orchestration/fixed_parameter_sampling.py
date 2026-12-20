@@ -80,6 +80,7 @@ class FixedParameterSamplingStrategy:
         self.dataset_repository = dataset_repository
         self.statistical_service = statistical_service
         self.statistical_request = statistical_request
+        self._keep_lost_rows = bool(getattr(statistical_service, "keep_lost_rows", False))
         self.issued_count = 0
         self._baseline_completed_count: int | None = None
         self.stop_reason = ""
@@ -123,6 +124,9 @@ class FixedParameterSamplingStrategy:
             self._baseline_completed_count = self._resume_count(completed)
         scheduled_count = self._baseline_completed_count + self.issued_count
         if scheduled_count >= int(self.config.max_samples):
+            if self._keep_lost_rows and (self.latest_sample_summary or {}).get("cut_at_sample_index") is not None:
+                self.waiting_for_result = True
+                return None
             self.stop_reason = (
                 f"Fixed parameter sampling reached max_samples="
                 f"{self.config.max_samples}"
@@ -218,6 +222,8 @@ class FixedParameterSamplingStrategy:
         )
 
     def _unresolved_payload(self, report: StatisticalReport) -> dict[str, object]:
+        if self._keep_lost_rows:
+            return {}
         return unresolved_payload(
             self.latest_sample_summary, lambda: self._resolved_metric_values(report.metric),
             confidence=float(getattr(self.statistical_request, "confidence", 0.95) or 0.95),
@@ -238,27 +244,30 @@ class FixedParameterSamplingStrategy:
             return None
         dataset = repository.load_dataset()
         if dataset is None or dataset.empty:
-            return None
-        required = {"experiment_id", "sampling_signature"}
-        if not required.issubset(dataset.columns):
-            return dataset.iloc[0:0].copy()
-        experiment_ids = dataset["experiment_id"].fillna("").astype(str)
-        signatures = dataset["sampling_signature"].fillna("").astype(str)
-        matching = dataset[
-            experiment_ids.eq(self.experiment_id)
-            & signatures.eq(self.sampling_signature)
-        ].copy()
-        if "record_kind" not in matching.columns:
-            selected = matching if record_kind == "sample" else matching.iloc[0:0].copy()
+            if record_kind != "sample" or not self._keep_lost_rows:
+                return None
+            selected = None
         else:
-            kinds = matching["record_kind"].fillna("sample").astype(str)
-            selected = matching[kinds.eq(record_kind)].copy()
+            required = {"experiment_id", "sampling_signature"}
+            if not required.issubset(dataset.columns):
+                return dataset.iloc[0:0].copy()
+            experiment_ids = dataset["experiment_id"].fillna("").astype(str)
+            signatures = dataset["sampling_signature"].fillna("").astype(str)
+            matching = dataset[
+                experiment_ids.eq(self.experiment_id)
+                & signatures.eq(self.sampling_signature)
+            ].copy()
+            if "record_kind" not in matching.columns:
+                selected = matching if record_kind == "sample" else matching.iloc[0:0].copy()
+            else:
+                kinds = matching["record_kind"].fillna("sample").astype(str)
+                selected = matching[kinds.eq(record_kind)].copy()
         if record_kind != "sample":
             return selected
         # Sample order, one row per sample, contiguous prefix only.
         prepared = prepare_statistical_sample(
             selected, max_attempts=self.max_attempts, abandoned=self.abandoned_sample_indexes,
-            issued=self.issued_sample_indexes,
+            issued=self.issued_sample_indexes, keep_lost_rows=self._keep_lost_rows,
         )
         self.latest_sample_summary = prepared.summary
         return prepared.frame
@@ -346,6 +355,9 @@ class FixedParameterSamplingStrategy:
     def _evaluate(self, data: pd.DataFrame | None) -> StatisticalReport | None:
         if self.statistical_service is None or self.statistical_request is None:
             return None
+        previous = self.latest_statistical_report
+        if self._keep_lost_rows and previous is not None and previous.next_action in {"stop", "stop_max_samples"}:
+            return previous
         violation = self._declaration_violation(data)
         if violation is not None:
             self.latest_statistical_report = violation
@@ -359,6 +371,10 @@ class FixedParameterSamplingStrategy:
 
     def _report_stop_reason(self, report: StatisticalReport) -> str:
         if report.next_action == "stop":
+            if self._keep_lost_rows and report.method == "sprt":
+                from evaluation.sprt import sprt_stop_reason
+
+                return sprt_stop_reason(report)
             width = report.interval_width
             rendered_width = "unknown" if width is None else f"{width:.6f}"
             return (

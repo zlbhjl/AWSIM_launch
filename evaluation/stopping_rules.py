@@ -7,17 +7,19 @@ depends on how often that happens. The rules here fix the schedule themselves:
 - ``*_fixed_strict``: evaluate exactly once, on the first ``n`` samples. The
   usual fixed-sample guarantee holds.
 - ``*_sequential_anytime``: evaluate after every new sample, spending the error
-  budget as delta_k = 6 delta / (pi^2 k^2) on the k-th evaluation. Since
-  sum_k delta_k <= delta, the result is valid at whatever time the rule stops.
+  budget with a summable allocation. For binomial intervals, delta_n is tied
+  to the first n issued samples, including any terminally missing outcomes.
 - ``dkw_sequential_stagewise``: evaluate once per stage, on the first
   ``base * s^2`` samples at stage s, with budget delta / 2^s. Since
   sum_s delta / 2^s < delta, the result is valid at whatever stage the rule
   stops. This is the schedule of the legacy ``--mode dkw``.
+- ``dkw_sequential_stagewise_missing``: use the same schedule on issued
+  samples, retaining terminally missing values in the DKW band and stopping rule.
 - ``sprt_wald`` and ``ebstop_anytime`` wrap the existing SPRT and EBStop
   services, which are sequential by design.
 
-All rules use only rows with ``status == success`` and a value for the metric,
-in sample order.
+Rules use observations in sample order. Missing-aware rules also retain the
+positions of terminally missing outcomes.
 """
 
 from __future__ import annotations
@@ -32,8 +34,10 @@ from scipy.stats import beta as beta_distribution
 
 from contracts.experiment import Guarantee, SampleKind, StopDecision, StoppingRuleSpec
 from contracts.statistics import StatisticalReport, StatisticalRequest
+from evaluation.statistical_sample import ordered_binary_sample
 
 IID_KINDS = frozenset({SampleKind.IID_UNIFORM, SampleKind.FIXED_POINT_IID})
+DKW_STAGEWISE_MISSING_RULE = "dkw_sequential_stagewise_missing"
 
 
 def anytime_delta(delta: float, look: int) -> float:
@@ -52,6 +56,7 @@ def dkw_quantile_interval(
     q: float,
     delta: float,
     *,
+    missing: int = 0,
     lower_support: float = -math.inf,
     upper_support: float = math.inf,
 ) -> tuple[float, float]:
@@ -59,16 +64,19 @@ def dkw_quantile_interval(
 
     With epsilon = sqrt(ln(2/delta) / (2n)), the band F_n - epsilon <= F <= F_n + epsilon
     holds with probability at least 1 - delta, so the q-quantile lies between the
-    order statistics of ranks ceil(n(q - epsilon)) and ceil(n(q + epsilon)). When a
-    rank falls outside 1..n, the bound is the support of the distribution.
+    order statistics of ranks ceil(n(q - epsilon)) and ceil(n(q + epsilon)).
+    For the lower endpoint, each missing value can precede the observed values,
+    so subtract the missing count from the lower rank. For the upper endpoint,
+    each can follow the observed values, so keep the upper rank. Here n includes
+    missing values. Use the support when an endpoint requires an unobserved rank.
     """
     ordered = np.sort(np.asarray(values, dtype=float))
-    n = len(ordered)
+    n = len(ordered) + missing
     epsilon = math.sqrt(math.log(2.0 / delta) / (2.0 * n))
-    lower_rank = math.ceil(n * (q - epsilon))
+    lower_rank = math.ceil(n * (q - epsilon)) - missing
     upper_rank = math.ceil(n * (q + epsilon))
     lower = float(ordered[lower_rank - 1]) if lower_rank >= 1 else lower_support
-    upper = float(ordered[upper_rank - 1]) if upper_rank <= n else upper_support
+    upper = float(ordered[upper_rank - 1]) if upper_rank <= len(ordered) else upper_support
     return lower, upper
 
 
@@ -102,16 +110,18 @@ class StagewiseSchedule:
         return self.size(stage) >= self.max_samples
 
 
-def _metric_values(data: pd.DataFrame | None, metric: str) -> np.ndarray:
-    if data is None or data.empty or metric not in data.columns:
+def _metric_values(data: pd.DataFrame | None, metric: str, *, keep_missing: bool = False) -> np.ndarray:
+    if data is None or data.empty:
         return np.asarray([], dtype=float)
     frame = data
-    if "status" in frame.columns:
-        frame = frame[frame["status"].fillna("").astype(str).str.lower().eq("success")]
     if "sample_index" in frame.columns:
-        frame = frame.assign(_order=pd.to_numeric(frame["sample_index"], errors="coerce")).sort_values("_order")
-    values = pd.to_numeric(frame[metric], errors="coerce").dropna()
-    return values.to_numpy(dtype=float)
+        frame = frame.sort_values("sample_index", key=lambda column: pd.to_numeric(column, errors="coerce"))
+    values = pd.to_numeric(frame[metric], errors="coerce") if metric in frame else pd.Series(np.nan, index=frame.index)
+    if "status" in frame.columns:
+        values = values.where(frame["status"].fillna("").astype(str).str.lower().eq("success"))
+    if not keep_missing:
+        values = values.dropna()
+    return values.to_numpy(dtype=float, na_value=np.nan)
 
 
 def _report(
@@ -190,27 +200,39 @@ class BinomialSequentialAnytime:
             "binomial_ci_sequential_anytime", "binomial_ci", Guarantee.ANYTIME, IID_KINDS
         )
     )
-    _looks: _SequentialLooks = field(default_factory=_SequentialLooks)
     _last: StatisticalReport | None = None
 
     def decide(self, data: pd.DataFrame | None, *, issued: int) -> StopDecision:
-        values = _metric_values(data, self.metric)
-        valid = values[np.isin(values, (0.0, 1.0))]
-        n = len(valid)
-        look = self._looks.next_look(n) if n else None
-        if look is not None:
-            delta = anytime_delta(1.0 - self.confidence, look)
-            successes = int(valid.sum())
-            interval = clopper_pearson(successes, n, delta)
+        if self._last is not None and self._last.sufficient:
+            return StopDecision(True, f"{self.spec.name}: {self._last.next_action} at n={self._last.sample_count}", self._last)
+        if data is None or data.empty:
+            return StopDecision(False, report=self._last)
+        _, values = ordered_binary_sample(data, self.metric)
+        values = values[: self.max_samples]
+        event_counts = np.cumsum(values == 1)
+        missing_counts = np.cumsum(np.isnan(values))
+        previous = 0 if self._last is None else self._last.sample_count
+        for n in range(previous + 1, len(values) + 1):
+            delta = anytime_delta(1.0 - self.confidence, n)
+            successes = int(event_counts[n - 1])
+            missing = int(missing_counts[n - 1])
+            lower, upper = clopper_pearson(successes, n, delta)
+            if missing:
+                _, upper = clopper_pearson(successes + missing, n, delta)
+            interval = (lower, upper)
             width = interval[1] - interval[0]
             done = width <= self.target_width or n >= self.max_samples
             self._last = _report(
-                self.spec, self.metric, sample_count=n, estimate=successes / n, interval=interval, sufficient=done,
+                self.spec, self.metric, sample_count=n, estimate=None if missing else successes / n,
+                interval=interval, sufficient=done,
                 next_action="stop" if width <= self.target_width else ("stop_max_samples" if done else "collect_more_samples"),
-                diagnostics={"confidence": self.confidence, "look": look, "look_delta": delta, "interval_width": width},
+                diagnostics={
+                    "confidence": self.confidence, "look": n, "look_delta": delta, "interval_width": width,
+                    "missing_samples": missing, "successes": successes,
+                },
             )
-        if self._last is not None and self._last.next_action in {"stop", "stop_max_samples"}:
-            return StopDecision(True, f"{self.spec.name}: {self._last.next_action} at n={self._last.sample_count}", self._last)
+            if done:
+                return StopDecision(True, f"{self.spec.name}: {self._last.next_action} at n={n}", self._last)
         return StopDecision(False, report=self._last)
 
 
@@ -292,15 +314,20 @@ class DKWSequentialStagewise:
     spec: StoppingRuleSpec = field(
         default_factory=lambda: StoppingRuleSpec("dkw_sequential_stagewise", "dkw", Guarantee.ANYTIME, IID_KINDS)
     )
+    keep_missing: bool = False
     _stage: int = 1
     _last: StatisticalReport | None = None
+
+    def __post_init__(self) -> None:
+        if self.keep_missing:
+            self.spec = StoppingRuleSpec(DKW_STAGEWISE_MISSING_RULE, "dkw", Guarantee.ANYTIME, IID_KINDS)
 
     @property
     def schedule(self) -> StagewiseSchedule:
         return StagewiseSchedule(self.base_samples, self.max_samples, 1.0 - self.confidence)
 
     def decide(self, data: pd.DataFrame | None, *, issued: int) -> StopDecision:
-        values = _metric_values(data, self.metric)
+        values = _metric_values(data, self.metric, keep_missing=self.keep_missing)
         schedule = self.schedule
         # Several stages can complete between two calls when results arrive in
         # batches; each one is still evaluated exactly once, in order.
@@ -309,16 +336,25 @@ class DKWSequentialStagewise:
             if len(values) < n:
                 break
             sample = values[:n]
+            observed = sample[~np.isnan(sample)]
+            missing = n - len(observed)
             delta = schedule.delta_at(self._stage)
-            interval = dkw_quantile_interval(sample, self.q, delta, lower_support=self.lower_support)
-            width = interval[1] - interval[0]
+            interval = dkw_quantile_interval(observed, self.q, delta, missing=missing, lower_support=self.lower_support)
+            lower, upper = interval
+            width = upper - lower if math.isfinite(lower) and math.isfinite(upper) else math.inf
             done = width <= self.target_width or n >= self.max_samples
+            diagnostics = {
+                "confidence": self.confidence, "q": self.q, "stage": self._stage, "stage_delta": delta,
+                "interval_width": width,
+            }
+            if self.keep_missing:
+                diagnostics["missing_samples"] = missing
             self._last = _report(
-                self.spec, self.metric, sample_count=n, estimate=empirical_quantile(sample, self.q), interval=interval,
+                self.spec, self.metric, sample_count=n,
+                estimate=None if missing else empirical_quantile(observed, self.q), interval=interval,
                 sufficient=done,
                 next_action="stop" if width <= self.target_width else ("stop_max_samples" if done else "collect_more_samples"),
-                diagnostics={"confidence": self.confidence, "q": self.q, "stage": self._stage, "stage_delta": delta,
-                             "interval_width": width},
+                diagnostics=diagnostics,
             )
             self._stage += 1
         if self._last is not None and self._last.next_action in {"stop", "stop_max_samples"}:
@@ -356,6 +392,7 @@ STOPPING_RULE_NAMES = (
     "dkw_fixed_strict",
     "dkw_sequential_anytime",
     "dkw_sequential_stagewise",
+    DKW_STAGEWISE_MISSING_RULE,
     "sprt_wald",
     "ebstop_anytime",
 )
@@ -366,6 +403,7 @@ __all__ = [
     "DKWFixedStrict",
     "DKWSequentialAnytime",
     "DKWSequentialStagewise",
+    "DKW_STAGEWISE_MISSING_RULE",
     "STOPPING_RULE_NAMES",
     "StagewiseSchedule",
     "anytime_delta",

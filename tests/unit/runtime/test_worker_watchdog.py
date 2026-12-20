@@ -606,3 +606,47 @@ def test_gpu_watchdog_resets_failure_streak_after_stable_healthy_period() -> Non
     restarter.check(snapshot)
 
     assert restarter.gpu_consecutive_failures["worker_22"] == 0
+
+
+def _master_and_worker_nodes():
+    return {
+        "master": {"machine": "21号機", "ip": "192.0.2.108",
+                   "container": {"name": "sim_worker_21", "ros_domain_id": 21}},
+        "worker1": {"machine": "22号機", "ip": "192.0.2.22", "user": "passd",
+                    "container": {"name": "sim_worker_22", "ros_domain_id": 22}},
+    }
+
+
+@pytest.mark.parametrize("with_host_worker, expected", [(False, {"worker_21", "worker_22"}), (True, {"worker_22"})])
+def test_missing_worker_restart_skips_the_master_container_when_the_host_worker_runs(with_host_worker, expected) -> None:
+    from dataclasses import replace
+
+    manager = FakeClusterManager(
+        ContainerState(exists=True, running=False, status="exited", exit_code=1),
+        nodes=_master_and_worker_nodes(),
+    )
+    manager.master_ip = "192.0.2.108"
+    restarter = StaleWorkerRestarter(
+        cluster_manager=manager,
+        cluster_config=replace(_cluster_config(), with_host_worker=with_host_worker),
+        head_address="192.0.2.108:6379",
+        policy=WorkerRestartPolicy(restart_missing_workers=True, check_interval_loops=1, max_restart_count=None),
+        time_func=lambda: 1000.0,
+    )
+    assert set(restarter.nodes_by_worker_id) == expected
+
+    restarter.check({"queue_size": 1, "in_flight_count": 0, "worker_statuses": {}, "worker_status_updated_at": {}})
+    restarted = {f"worker_{call['node']['container']['ros_domain_id']}" for call in manager.restart_calls}
+    assert restarted == expected
+
+
+def test_watchdog_ignores_disabled_nodes() -> None:
+    nodes = _master_and_worker_nodes()
+    nodes["worker1"]["enabled"] = False
+    manager = FakeClusterManager(ContainerState(exists=True, running=False, status="exited", exit_code=1), nodes=nodes)
+    manager.master_ip = "192.0.2.108"
+    restarter = StaleWorkerRestarter(
+        cluster_manager=manager, cluster_config=_cluster_config(), head_address="h:1",
+        policy=WorkerRestartPolicy(restart_missing_workers=True),
+    )
+    assert set(restarter.nodes_by_worker_id) == {"worker_21"}

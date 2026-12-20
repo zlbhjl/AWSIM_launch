@@ -327,6 +327,14 @@ SCENARIOS: tuple[Scenario, ...] = (
          "pure_smc": False, "exploration_rows": 300},
     ),
     Scenario(
+        "dkw_runner_seq_kde_ref_explore300", "dkw_runner", "dkw",
+        "DKWModeRunner --mode dkw without --dkw-pure-smc: the same 300 exploration rows reused with KDE weights "
+        "toward the uniform law on the input box, smoothed with the same kernel (edge correction)",
+        {"rate": 1.0},
+        {"total_delta": 0.05, "target_epsilon": 0.15, "base_samples": 50, "max_samples": 5000,
+         "pure_smc": False, "exploration_rows": 300, "kde_reference": True},
+    ),
+    Scenario(
         "dkw_runner_fixed_mixed_explore300", "dkw_runner", "dkw_fixed",
         "DKWModeRunner --mode dkw_fixed without --dkw-pure-smc: 300 biased exploration rows mixed in unweighted, n=500 new",
         {"rate": 1.0},
@@ -471,7 +479,14 @@ def run_dkw_runner_once(scenario: Scenario, seed: int, workdir: Path) -> dict[st
         pure_smc=bool(options.get("pure_smc", True)),
         simultaneous=simultaneous,
         max_samples=int(options["max_samples"]),
-        dkw_service=DKWService(feature_names=list(INPUT_NAMES)),
+        dkw_service=DKWService(
+            feature_names=list(INPUT_NAMES),
+            # With "kde_reference", the KDE weights target the uniform law on the input box
+            # (the target's input ranges), smoothed with the same kernel as the samples.
+            kde_reference_bounds=(
+                {name: (0.0, 1.0) for name in INPUT_NAMES} if options.get("kde_reference") else None
+            ),
+        ),
         statistical_history_repository=history,
         minimum_value=0.0,
     )

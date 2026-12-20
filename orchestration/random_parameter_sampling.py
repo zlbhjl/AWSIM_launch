@@ -7,6 +7,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 
 from orchestration.seeding import INPUT_STREAM, SDE_NOISE_STREAM, derive_seed
+from contracts.acquisition import INDEPENDENT, acquisition_fields, condition_signature, uniform_law
 from contracts.execution import TestCase
 from .fixed_parameter_sampling import (
     FixedParameterSamplingStrategy,
@@ -39,6 +40,13 @@ class RandomParameterSamplingStrategy(FixedParameterSamplingStrategy):
             params={"fixed_params": self.params, "input_distribution": self.input_distribution, "seed": self.seed},
         )
         self.experiment_id = str(config.experiment_id or f"random-{self.sampling_signature[:12]}")
+        # Acquisition record (contracts/acquisition.py): independent uniform draws.
+        self.acquisition = acquisition_fields(
+            INDEPENDENT,
+            signature=condition_signature(target=config.target, case_kind=config.case_kind,
+                                          fixed_inputs=self.params, varied=self.input_distribution),
+            law=uniform_law({name: (spec["min"], spec["max"]) for name, spec in self.input_distribution.items()}),
+        )
 
     def next_test_case(self) -> TestCase | None:
         self.waiting_for_result = False
@@ -50,6 +58,9 @@ class RandomParameterSamplingStrategy(FixedParameterSamplingStrategy):
         if self._baseline_completed_count is None:
             self._baseline_completed_count = self._resume_count(completed)
         if self._baseline_completed_count + self.issued_count >= int(self.config.max_samples):
+            if self._keep_lost_rows and (self.latest_sample_summary or {}).get("cut_at_sample_index") is not None:
+                self.waiting_for_result = True
+                return None
             self.stop_reason = f"Statistical sampling reached max_samples={self.config.max_samples}"
             return None
         self.issued_count += 1
@@ -67,7 +78,8 @@ class RandomParameterSamplingStrategy(FixedParameterSamplingStrategy):
             input={**self.params, **sampled, "execution_kind": "sample_path", "record_kind": "sample",
                    "experiment_id": self.experiment_id, "sampling_signature": self.sampling_signature,
                    "sample_index": sample_index, "sampling_seed": self.seed,
-                   "sampling_distribution": self.input_distribution, "sampled_parameters": sampled},
+                   "sampling_distribution": self.input_distribution, "sampled_parameters": sampled,
+                   **self.acquisition},
             tags=list(self.config.tags),
             reason=f"{self.config.reason_prefix}: {self.experiment_id} sample={sample_index}",
             meta={"source_module": "orchestration.random_parameter_sampling", "experiment_id": self.experiment_id,

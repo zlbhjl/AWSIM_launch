@@ -73,3 +73,70 @@ def test_host_worker_manager_start_and_stop_manage_process_lifecycle(tmp_path) -
     manager.stop()
 
     assert manager.is_running is False
+
+
+def test_host_worker_command_carries_fresh_infra_and_hardware_records() -> None:
+    base = dict(case_kind="uturn", run_mode="replay", output_path="/tmp/r.jsonl", queue_actor_name="Q")
+    plain = HostWorkerManager._build_command(HostWorkerConfig(**base))
+    for flag in ("--fresh-infra-per-sample", "--record-gpu", "--record-system"):
+        assert flag not in plain
+    command = HostWorkerManager._build_command(
+        HostWorkerConfig(**base, fresh_infra_per_sample=True, record_gpu=True, record_system=True)
+    )
+    for flag in ("--fresh-infra-per-sample", "--record-gpu", "--record-system"):
+        assert flag in command
+
+
+def test_orchestrator_passes_cli_flags_to_the_host_worker() -> None:
+    from apps.cli.orchestrator_main import build_orchestrator_config, build_parser
+    from orchestration.orchestrator import Orchestrator
+
+    args = build_parser().parse_args([
+        "--output", "/tmp/r.jsonl", "--case-kind", "uturn", "--mode", "replay",
+        "--with-host-worker", "--headless-host",
+        "--fresh-infra-per-sample", "--record-gpu", "--record-system",
+    ])
+    config = build_orchestrator_config(args)
+    host = Orchestrator._build_host_worker_config(object.__new__(Orchestrator), config)
+    assert host.fresh_infra_per_sample and host.record_gpu and host.record_system and host.headless
+
+
+def test_host_worker_writes_traces_and_console_log_to_the_run_directory(tmp_path) -> None:
+    captured = {}
+
+    def fake_popen(cmd, **kwargs):
+        captured["env"] = dict(kwargs["env"])
+        return FakeProcess()
+
+    run_dir = tmp_path / "simulation_traces_host_paper171_e3c_host"
+    manager = HostWorkerManager(popen_factory=fake_popen)
+    manager.start(HostWorkerConfig(case_kind="uturn", run_mode="replay", output_path="/tmp/r.jsonl",
+                                   queue_actor_name="Q", log_dir=str(tmp_path / "default"),
+                                   output_dir=str(run_dir)))
+    assert captured["env"]["AW_OUTPUT_DIR"] == str(run_dir.resolve())
+    assert manager.log_path == str((run_dir / "host_worker_console.log").resolve())
+    assert not (tmp_path / "default").exists()
+    manager.stop()
+
+
+def test_host_worker_without_run_directory_keeps_the_default(tmp_path, monkeypatch) -> None:
+    captured = {}
+    monkeypatch.delenv("AW_OUTPUT_DIR", raising=False)
+
+    def fake_popen(cmd, **kwargs):
+        captured["env"] = dict(kwargs["env"])
+        return FakeProcess()
+
+    manager = HostWorkerManager(popen_factory=fake_popen)
+    manager.start(HostWorkerConfig(case_kind="uturn", run_mode="replay", output_path="/tmp/r.jsonl",
+                                   queue_actor_name="Q", log_dir=str(tmp_path)))
+    assert "AW_OUTPUT_DIR" not in captured["env"]
+    assert manager.log_path == str((tmp_path / "host_worker_console.log").resolve())
+    manager.stop()
+
+
+def test_host_output_dir_follows_the_run_id() -> None:
+    from apps.cli.orchestrator_cluster_main import host_output_dir_for
+
+    assert host_output_dir_for("paper171_e3c_host") == "~/simulation_traces_host_paper171_e3c_host"
+    assert host_output_dir_for(None) is None

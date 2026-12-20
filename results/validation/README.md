@@ -19,6 +19,7 @@ Per-repetition files of the known-truth validation in docs/validation/coverage.m
 | `ch6_pending_20261117/` | 正解が分かる対象での追加検証（FT4D、自己正規化 IS、重み付き逐次判定、DKW の帯全体と別の分位点、GP 探索）。`independent_checks.json` は独立計算、`p1_tables.json` は上の個票の再集計 | 正解が分かる対象での追加検証 | `a9e9e10` |
 | `ch6_is4w_zero_variance_fix_20261117/` | 正規近似の幅で止める IS（IS-4-WIDTH）を、幅 0 の区間の修正後に同じ種で実行し直したもの | 同上の「分かったこと」5 | `34bc789` |
 | `ch6_snis_fix_20261117/` | 自己正規化 IS の丸めの修正の前後で、有限和の照合を比べた記録 | 同上の「分かったこと」1 | `a9e9e10` |
+| `gp_batch_comparison_20261204/` | GP 探索で、各組の結果がすべてそろってから次の組を選ぶ方式（`--gp-batch-update`）と現行方式の比較。円と半平面、到着時刻の 3 条件、各 100 回 | — （フォルダの README） | `b4378ff` |
 
 各フォルダの `summary.json` は条件ごとの集計、`runs.csv`（または `runs_<項目>.csv`）は 1 回ごとの結果です。
 `manifest.json` または `code_commit.txt` に、使ったコードのコミットがあります。
@@ -59,6 +60,7 @@ The files are unmodified copies of the run outputs (`artifacts/<same name>/`); t
 | `ch6_pending_20261117/` | Further validation on known-truth targets (FT4D, self-normalized IS, weighted sequential decision, whole DKW band and other quantiles, GP exploration). `independent_checks.json` holds the independent calculations; `p1_tables.json` re-aggregates the files above | Further validation on targets with a known truth | `a9e9e10` |
 | `ch6_is4w_zero_variance_fix_20261117/` | IS stopped by normal-approximation width (IS-4-WIDTH), run again with the same seeds after the zero-width interval fix | Same section, Finding 5 | `34bc789` |
 | `ch6_snis_fix_20261117/` | The finite-sum check of self-normalized IS before and after the rounding fix | Same section, Finding 1 | `a9e9e10` |
+| `gp_batch_comparison_20261204/` | GP exploration that chooses the next batch only after every result of the current one is in (`--gp-batch-update`), compared with the current method. Circle and half-plane, three arrival-time conditions, 100 runs each | — (README in the folder) | `b4378ff` |
 
 In each folder, `summary.json` aggregates each condition and `runs.csv` (or `runs_<item>.csv`) has one row per run.
 `manifest.json` or `code_commit.txt` records the commit of the code used.

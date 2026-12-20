@@ -9,6 +9,7 @@ from contracts.evaluation import EvaluationRecord
 from contracts.statistics import StatisticalReport, StatisticalRequest
 from evaluation.dkw import records_to_data_frame
 from evaluation.region_filter import RegionVocabulary, filter_rows
+from evaluation.statistical_sample import ordered_binary_sample
 
 
 def sprt_decide(
@@ -220,8 +221,47 @@ def _resolve_two_sided_decision(
     }
 
 
+def _evaluate_ordered_prefix(
+    df: pd.DataFrame | None,
+    request: StatisticalRequest,
+    *,
+    alpha: float,
+    min_samples: int,
+    max_samples: int | None,
+) -> dict[str, object] | None:
+    """Find the first eligible boundary crossing, or stop at a terminal gap."""
+    if df is None or df.empty:
+        return None
+    ordered, values = ordered_binary_sample(df, request.metric)
+    parameters = {name: float(request.options[name]) for name in ("p0", "p1", "beta")}
+    decision = sprt_decide(samples=0, successes=0, alpha=alpha, **parameters)
+    successes = 0
+    missing_sample_index = None
+    for n, value in enumerate(values[:max_samples], start=1):
+        if math.isnan(value):
+            missing_sample_index = int(ordered["sample_index"].iloc[n - 1]) if "sample_index" in ordered else n
+            break
+        successes += int(value)
+        decision = sprt_decide(samples=n, successes=successes, alpha=alpha, **parameters)
+        if n >= min_samples and decision["verdict"] != "continue":
+            break
+
+    sample_count = decision["samples"]
+    return {
+        **decision,
+        "sample_size": sample_count,
+        "success_count": successes,
+        "estimate": successes / sample_count if sample_count else None,
+        "filtered_df": ordered.iloc[:sample_count],
+        "missing_sample_index": missing_sample_index,
+        "verdict": "undecided" if missing_sample_index is not None else decision["verdict"],
+    }
+
+
 @dataclass(slots=True)
 class SPRTService:
+    check_each_sample: bool = False
+
     def evaluate_request(
         self,
         data: pd.DataFrame | list[EvaluationRecord] | tuple[EvaluationRecord, ...] | None,
@@ -242,7 +282,12 @@ class SPRTService:
         has_any_rows = df is not None and not df.empty
         has_target_column = bool(has_any_rows and request.metric in df.columns)
 
-        if gamma is not None:
+        if self.check_each_sample:
+            result = _evaluate_ordered_prefix(
+                df, request, alpha=alpha, min_samples=min_samples, max_samples=resolved_max_samples,
+            )
+            decided_verdicts = {"h0", "h1"}
+        elif gamma is not None:
             theta = float(request.options["theta"])
             delta = float(request.options["delta"])
             beta = float(request.options["beta"])
@@ -317,7 +362,8 @@ class SPRTService:
         sample_count = int(result["sample_size"])
         meets_min_samples = sample_count >= min_samples
         sufficient = verdict in decided_verdicts and meets_min_samples
-        if sufficient:
+        missing_sample_index = result.get("missing_sample_index")
+        if sufficient or missing_sample_index is not None:
             next_action = "stop"
         elif resolved_max_samples is not None and sample_count >= resolved_max_samples:
             next_action = "stop_max_samples"
@@ -336,6 +382,8 @@ class SPRTService:
             "meets_min_samples": meets_min_samples,
             "filtered_df": result["filtered_df"],
         }
+        if missing_sample_index is not None:
+            diagnostics["missing_sample_index"] = missing_sample_index
         if gamma is not None:
             diagnostics.update(
                 {
@@ -379,9 +427,17 @@ def evaluate_sprt_request(
     return SPRTService().evaluate_request(data, request)
 
 
+def sprt_stop_reason(report: StatisticalReport) -> str:
+    missing = report.diagnostics.get("missing_sample_index")
+    if missing is not None:
+        return f"SPRT undecided: no binary outcome for sample {missing}"
+    return f"SPRT verdict={report.diagnostics['verdict']}: samples={report.sample_count}"
+
+
 __all__ = [
     "SPRTService",
     "calculate_sprt_decision",
     "evaluate_sprt_request",
     "sprt_decide",
+    "sprt_stop_reason",
 ]

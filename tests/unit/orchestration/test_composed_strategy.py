@@ -41,6 +41,7 @@ def test_service_reports_pending_until_the_rule_decides() -> None:
         ("binomial_ci_sequential_anytime", "binomial_ci", "c_failure"),
         ("dkw_fixed_strict", "dkw_fixed", "time_to_failure"),
         ("dkw_sequential_anytime", "dkw", "time_to_failure"),
+        ("dkw_sequential_stagewise_missing", "dkw", "time_to_failure"),
         ("sprt_wald", "sprt", "c_failure"),
         ("ebstop_anytime", "ebstop", "score"),
     ],
@@ -75,6 +76,7 @@ def test_prism_fixed_parameters_get_the_composed_strategy(tmp_path) -> None:
         ("binomial_ci_sequential_anytime", "binomial_ci", "c_collision"),
         ("dkw_fixed_strict", "dkw_fixed", "z_margin"),
         ("dkw_sequential_stagewise", "dkw", "z_margin"),
+        ("dkw_sequential_stagewise_missing", "dkw", "z_margin"),
         ("sprt_wald", "sprt", "c_collision"),
     ],
 )

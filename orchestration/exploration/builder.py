@@ -6,6 +6,7 @@ import importlib
 
 from orchestration.cache_policy import resolve_strategy_cache_size
 from orchestration.exploration.active_learning import ActiveLearningStrategist
+from orchestration.exploration.batch import BatchExplorationStrategy
 from orchestration.region_sampling import REGION_SAMPLING_MODES, build_region_sampling_strategy
 
 # Modes in which the strategist decides when to stop, so there is no fixed total.
@@ -27,7 +28,7 @@ def build_gp_exploration_strategy(orchestrator, config, *, spec=None, strategist
     strategist_class = strategist_class or ActiveLearningStrategist
     strategy_config = importlib.import_module(config.config_module)
     dataset_repository = orchestrator._build_dataset_repository(config)
-    return strategist_class(
+    strategist = strategist_class(
         spec=spec,
         scenario_name=config.case_kind,
         target=config.target,
@@ -49,6 +50,9 @@ def build_gp_exploration_strategy(orchestrator, config, *, spec=None, strategist
             explicit_cache_size=config.cache_size,
         ),
     )
+    if config.gp_batch_update:
+        return BatchExplorationStrategy(strategist, max_strategy_cases=config.max_strategy_cases)
+    return strategist
 
 
 def gp_exploration_target_total(config, last_loop_num: int) -> int | None:
@@ -57,7 +61,7 @@ def gp_exploration_target_total(config, last_loop_num: int) -> int | None:
     # issues at most max_samples samples and waits for their results. A count of
     # finished cases would stop the run before a lost sample's retry is back
     # (verification V10b, 2026-11-05).
-    if config.run_mode in OPEN_ENDED_MODES or config.run_mode in REGION_SAMPLING_MODES:
+    if config.gp_batch_update or config.run_mode in OPEN_ENDED_MODES or config.run_mode in REGION_SAMPLING_MODES:
         return None
     if config.max_samples is not None:
         return last_loop_num + int(config.max_samples)

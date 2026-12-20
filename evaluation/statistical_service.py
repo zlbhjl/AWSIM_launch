@@ -10,12 +10,15 @@ from evaluation.dkw import (
     calculate_quantile_with_dkw,
     evaluate_and_summarize_dkw,
     evaluate_and_summarize_dkw_multiple,
+    resolve_kde_reference_bounds,
 )
 
 
 @dataclass
 class StatisticalEvaluationService:
     feature_names: list[str]
+    # Input ranges of the law the KDE weights reweight toward (see DKWService).
+    kde_reference_bounds: dict[str, tuple[float, float]] | None = None
 
     def summarize_dkw(
         self,
@@ -56,6 +59,9 @@ class StatisticalEvaluationService:
             region=region,
             bounds=bounds,
             feature_names=self.feature_names,
+            kde_reference_bounds=resolve_kde_reference_bounds(
+                self.feature_names, bounds, self.kde_reference_bounds
+            ) if use_kde_weighting else None,
         )
 
     def summarize_binomial_ci(
@@ -99,4 +105,7 @@ class StatisticalEvaluationService:
             region=region,
             use_kde_weighting=use_kde_weighting,
             feature_names=self.feature_names,
+            kde_reference_bounds=resolve_kde_reference_bounds(
+                self.feature_names, bounds, self.kde_reference_bounds
+            ) if use_kde_weighting else None,
         )

@@ -129,7 +129,9 @@ class ActiveLearningStrategist:
         self.param_names = list(self.param_ranges.keys())
         self.dataset_repository = StrategyDatasetRepository(scenario_name)
         self.boundary_model_service = GPBoundaryService(feature_names=self.param_names)
-        self.statistics_service = StatisticalEvaluationService(feature_names=self.param_names)
+        self.statistics_service = StatisticalEvaluationService(
+            feature_names=self.param_names, kde_reference_bounds=dict(self.param_ranges)
+        )
         self.dim = len(self.param_names)
 
         # --- 設定ファイル(config)から戦略パラメータを動的に取得 ---
