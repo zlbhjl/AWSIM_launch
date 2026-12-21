@@ -1,8 +1,8 @@
 # Dynamics / Autoware 1.7.1 最終比較（2026-10-06）
 
 > v2で置き換え済み: `docs/dynamics_awsim_final_validation_v2_20261005.md`。この文書のTTC MAEは、
-> 速度ベクトルをyawで二重に回転していた当時の `AW_Kinematics_Extractor` CVMの値を基準にしており
-> （2026-12-18に修正、b8d67ea）、v2の数値とは比較できない。この100件は結果を確認済みのため、v2では開発評価に使用した。
+> `AW_Kinematics_Extractor` CVMの値を基準にしており、v2の数値とは比較できない。
+> この100件は結果を確認済みのため、v2では開発評価に使用した。
 
 ## 評価条件
 

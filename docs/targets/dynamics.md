@@ -129,9 +129,6 @@ python3 tools/analysis/validate_dynamics_against_awsim.py \
 `AW_Kinematics_Extractor` CVMの値は `awsim_min_ttc_extractor` 列に参考として残ります。
 比較の基準には、計算方法をODEとそろえた `awsim_min_ttc` を使います。
 
-extractorには、ワールド座標系の `twist` をyawでもう一度回転させる不具合がありました（2026-12-18に修正）。
-修正前に作った成果物では、`awsim_min_ttc_extractor` のうち0秒より大きい値（予測なしの `inf` を含む）にこの影響が残っています。
-
 ## 校正のやり直し
 
 2つの校正ツール（`tools/analysis/`）は、ODEをAWSIMの実際の挙動に合わせ直すためのものです。
@@ -418,9 +415,6 @@ python3 tools/analysis/validate_dynamics_against_awsim.py \
 This tool recomputes the AWSIM-side TTC with the same code as the ODE (`awsim_min_ttc`).
 The CVM value from `AW_Kinematics_Extractor` is kept for reference in the `awsim_min_ttc_extractor` column.
 The reference for comparison is `awsim_min_ttc`, computed in the same way as the ODE.
-
-The extractor used to rotate the world-frame `twist` by the yaw a second time (fixed on 2026-12-18).
-In outputs made before the fix, the values of `awsim_min_ttc_extractor` above 0 s (including `inf`, no predicted contact) still carry this error.
 
 ## Recalibration
 

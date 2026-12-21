@@ -144,8 +144,7 @@ def awsim_world_frame_min_ttc(
     AWSIM ``twist.linear`` is already in the world frame (its direction equals
     the pose yaw), so velocities are taken as ``speed * (cos yaw, sin yaw)``.
     The AW_Kinematics_Extractor CVM ``min_ttc`` is kept only as a reference in
-    ``awsim_min_ttc_extractor``.  Before commit b8d67ea (2026-12-18) it rotated
-    the twist by yaw a second time, so older non-zero values may be wrong.
+    ``awsim_min_ttc_extractor``.
     The window starts at the same NPC-heading trigger as the dynamics model.
     """
     payload = json.loads(trace_path.read_text(encoding="utf-8"))
@@ -302,7 +301,7 @@ def validate(
     jama_ttc = continuous_ttc_summary(rows, predicted_key="jama_min_ttc")
     limitations = [
         "AWSIM TTC thresholds are Maude labels; continuous min_ttc is recomputed with the dynamics CVM OBB code on world-frame AWSIM velocities.",
-        "awsim_min_ttc_extractor is the AW_Kinematics_Extractor CVM value, kept for reference only; it uses the world-frame twist as recorded since commit b8d67ea (2026-12-18).",
+        "awsim_min_ttc_extractor is the AW_Kinematics_Extractor CVM value, kept for reference only.",
         "Saved runs use the lane/offset configuration recorded per case, which may differ from the current scenario profile.",
     ]
     if sources_key == "validation_sources":
